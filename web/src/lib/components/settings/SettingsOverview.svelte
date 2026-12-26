@@ -193,7 +193,7 @@
     font-size: var(--font-size-xs);
     line-height: 1.45;
   }
-  @media (min-width: 641px) { .row__consent { grid-column: 1 / 3; margin-block: calc(-1 * var(--space-3)) var(--space-2); } }
+  @media (min-width: 641px) { .row__consent { grid-column: 1 / 3; contain: inline-size; margin-block: calc(-1 * var(--space-3)) var(--space-2); } }
 
   @media (max-width: 640px) {
     .overview {
