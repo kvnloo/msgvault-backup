@@ -513,16 +513,22 @@ func runBuiltinVisualJob(ctx context.Context, vf *visualFeatures, builtin *visua
 	})
 }
 
+type installedModelsOnly struct{}
+
+// scheduledVisualConsent reports recorded consent, or records it when local models load with downloads refused.
+func scheduledVisualConsent(ctx context.Context, vf *visualFeatures) bool {
+	builtin, local := vf.Provider.(*visual.BuiltinProvider)
+	return requireVisualConsent(ctx, vf) == nil || local && builtin.Connect(context.WithValue(ctx, installedModelsOnly{}, true)) == nil && vf.Archive.ConsentVisualGeneration(ctx, vf.Generation.ID, vf.PolicyFingerprint) == nil
+}
+
 func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *config.Config) error {
 	if cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
 	runScheduled := func(ctx context.Context, scope operations.PassScope) error {
 		generation, err := vf.Archive.GetVisualGeneration(ctx, vf.Generation.ID)
-		// Consent (bound to the manifest in force) gates every scheduled
-		// pass; before it is recorded the schedule is a silent no-op.
-		if err != nil || !generation.Consented || generation.ConsentPolicyFingerprint != vf.PolicyFingerprint ||
-			(generation.State != store.VisualGenerationBuilding && generation.State != store.VisualGenerationActive) {
+		if err != nil ||
+			(generation.State != store.VisualGenerationBuilding && generation.State != store.VisualGenerationActive) || !scheduledVisualConsent(ctx, vf) {
 			return err
 		}
 		if builtin, ok := vf.Provider.(*visual.BuiltinProvider); ok {

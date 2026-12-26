@@ -6376,7 +6376,8 @@ backend must support orphan pruning.
 Build, inspect, and search the optional visual attachment index. When search by
 meaning is enabled and [`[vector.multimodal]`](configuration.md#vectormultimodal)
 is otherwise unconfigured (and does not set `enabled = false`), built-in local
-photo search is on but waits for you to start it. Run `multimodal build` or
+photo search is on but waits for you to start it, unless its models are already
+on this computer. Run `multimodal build` or
 select **Build visual index** in the Web UI to download the photo models, up to
 710 MB the first time. After that, it runs on schedule.
 Hosted providers (`voyage`, `kit`, `vertex`) require `[vector.multimodal]`

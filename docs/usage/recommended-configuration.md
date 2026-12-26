@@ -170,7 +170,8 @@ for the build and search workflow.
 When search by meaning is enabled and
 [`[vector.multimodal]`](../configuration.md#vectormultimodal) is otherwise
 unconfigured (without `enabled = false`), built-in local photo search is on for
-Apple Silicon Macs, Linux, and Windows but waits for you to start it. Run
+Apple Silicon Macs, Linux, and Windows but waits for you to start it, unless
+its models are already on this computer. Run
 `msgvault multimodal build` or select **Build visual index** in the Web UI
 to download its models, up to 710 MB the first time. To use Voyage instead, first set
 `vector.multimodal.provider = "voyage"` in your configuration. Voyage needs a

@@ -888,9 +888,11 @@ func TestRegisterVisualJobSkipsUnconsentedScheduledPassWithoutRow(t *testing.T) 
 				Reconciler: newVectorInitVisualReconciler(t, st, gen.ID, consumer),
 			}
 			if tc.builtin {
-				vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) {
-					calls++
-					return "", errors.New("unexpected download")
+				vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
+					if ctx.Value(installedModelsOnly{}) == nil {
+						calls++
+					}
+					return "", errors.New("models not installed")
 				}, nil, "current")
 			}
 			cfg := config.NewDefaultConfig()

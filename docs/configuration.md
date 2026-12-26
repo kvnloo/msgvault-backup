@@ -3185,7 +3185,7 @@ consent with `msgvault person provider consent --semantic-embeddings --yes`.
 
 #### `[vector.multimodal]`
 
-When search by meaning is enabled (`[vector] enabled = true`) and `[vector.multimodal]` does not set `enabled`, `provider`, `endpoint`, `model`, `api_key_env`, or `capabilities_file` (while keeping `include_images` on and leaving `include_video` and `include_animated_gifs` off), local photo search (`provider = "builtin"`) is on for Apple Silicon Macs, Linux, and Windows but waits for you to start it. Select **Build visual index** in the Web UI or run `msgvault multimodal build` to download its models, up to 710 MB the first time, and index JPEG, PNG, and WebP photos on this computer. Set `enabled = false` here to turn local photo search off, or set `provider = "voyage"` and configure its credentials and capability manifest to use Voyage instead.
+When search by meaning is enabled (`[vector] enabled = true`) and `[vector.multimodal]` does not set `enabled`, `provider`, `endpoint`, `model`, `api_key_env`, or `capabilities_file` (while keeping `include_images` on and leaving `include_video` and `include_animated_gifs` off), local photo search (`provider = "builtin"`) is on for Apple Silicon Macs, Linux, and Windows but waits for you to start it unless its models are already on this computer. Select **Build visual index** in the Web UI or run `msgvault multimodal build` to download its models, up to 710 MB the first time, and index JPEG, PNG, and WebP photos on this computer. Set `enabled = false` here to turn local photo search off, or set `provider = "voyage"` and configure its credentials and capability manifest to use Voyage instead.
 
 Configure the independently consented visual attachment lane. Voyage requires a probe manifest before uploads. Kit supports Vertex and services that implement its embedding API. Both accept JPEG, PNG, WebP, and MP4 video up to 120 seconds and 20 MiB per file. Vertex limits each image dimension to 16,384 pixels and does not extract audio. A Kit service determines its own image dimension limits.
 
@@ -3234,7 +3234,7 @@ as `[vector.embed.scope]`, and `[vector.multimodal.schedule]` accepts the same
 it inherits `[vector.embed.schedule]` (or defaults to `cron = "*/15 * * * *"`
 and `run_after_sync = true` if that is empty). Scheduled runs do nothing until
 you start the first build, which records consent for the current generation.
-Changing `[vector.multimodal.scope]` starts a new generation, so build again.
+Changing `[vector.multimodal.scope]` starts a new generation. Local photo search builds it on schedule if its models are already on this computer; otherwise build again.
 Hosted providers also require `--yes` on `msgvault multimodal build`.
 
 ### `[activity]`
