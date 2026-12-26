@@ -430,7 +430,7 @@ type Server struct {
 	visualSearch       *visual.SearchService
 	visualBuild        func(context.Context, operations.PassScope) error
 	visualRun          func(context.Context, operations.PassScope) error
-	bgBuild, bgRun     visualPass
+	bgBuild, bgRun     func(context.Context, operations.PassScope) error
 	visualRetry        func(context.Context, operations.PassScope, int64, string) error
 	visualStatus       func(context.Context, bool) (visual.Status, error)
 	embeddingStatus    func(context.Context, int64) (vector.EmbeddingStatus, error)

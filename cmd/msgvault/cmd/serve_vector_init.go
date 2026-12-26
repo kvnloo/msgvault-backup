@@ -529,7 +529,7 @@ func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *conf
 	}
 	if cfg.Vector.Multimodal.Schedule.RunAfterSync {
 		sched.SetVisualPostSyncJob(func(ctx context.Context) error {
-			return runScheduled(ctx, newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
+			return runScheduled(ctx, newScheduledVisualScope())
 		})
 	}
 	schedule := cfg.Vector.Multimodal.Schedule.Cron
@@ -537,7 +537,7 @@ func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *conf
 		if scope := vf.requested.Swap(nil); scope != nil {
 			return runScheduled(ctx, *scope)
 		}
-		return runScheduled(ctx, newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
+		return runScheduled(ctx, newScheduledVisualScope())
 	}})
 }
 

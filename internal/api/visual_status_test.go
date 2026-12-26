@@ -128,7 +128,7 @@ func TestVisualOperationPassScopeFailurePreventsExecution(t *testing.T) {
 		func(context.Context, operations.PassScope) error {
 			executed = true
 			return nil
-		},
+		}, nil,
 		func(context.Context, bool) (visual.Status, error) { return visual.Status{}, nil },
 		visualOperationResume, nil, "visual_resume_failed",
 	)

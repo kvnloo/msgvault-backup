@@ -19,9 +19,9 @@ type commandOperationPass struct {
 	kind     operations.Kind
 }
 
-func newOperationPassScope(prefix string, trigger operations.Trigger) operations.PassScope {
+func newScheduledVisualScope() operations.PassScope {
 	return operations.PassScope{
-		Key: prefix + ":" + uuid.NewString(), Trigger: trigger, StartedAt: time.Now().UTC(),
+		Key: "scheduled:visual:" + uuid.NewString(), Trigger: operations.TriggerScheduled, StartedAt: time.Now().UTC(),
 	}
 }
 

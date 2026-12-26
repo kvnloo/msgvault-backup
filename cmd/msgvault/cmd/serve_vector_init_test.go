@@ -1122,6 +1122,7 @@ message_types = ["email"]
 
 type visualTestGate struct {
 	scheduler.WorkTracker
+
 	release      chan struct{}
 	postSyncDone chan struct{}
 }

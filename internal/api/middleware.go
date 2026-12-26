@@ -56,7 +56,7 @@ func defaultCORSAllowedMethods() []string {
 // merge and split retry keys, and X-Request-Id carries task creation retry keys.
 func defaultCORSAllowedHeaders() []string {
 	return []string{
-		"Accept", "Authorization", "Content-Type", ifMatchHeaderName,
+		"Accept", "Authorization", "Content-Type", "Prefer", ifMatchHeaderName,
 		idempotencyKeyHeaderName, "X-API-Key", "X-Request-Id", csrfHeaderName,
 	}
 }
@@ -67,7 +67,7 @@ func defaultCORSAllowedHeaders() []string {
 // analytics refresh header marks results that a cache change may replace; the
 // engine header names the engine that served them.
 const (
-	corsExposedHeaders         = etagHeaderName + ", " + newPersonETagOpenAPIHeaderName + ", " + archiveUpgradeHeaderName + ", " + analyticsRefreshHeaderName + ", " + analyticsEngineHeaderName
+	corsExposedHeaders         = etagHeaderName + ", " + newPersonETagOpenAPIHeaderName + ", " + archiveUpgradeHeaderName + ", " + analyticsRefreshHeaderName + ", " + analyticsEngineHeaderName + ", Preference-Applied"
 	archiveUpgradeHeaderName   = "X-Msgvault-Archive-Upgrade"
 	analyticsRefreshHeaderName = "X-Msgvault-Analytics-Refresh"
 	analyticsEngineHeaderName  = "X-Msgvault-Analytics-Engine"

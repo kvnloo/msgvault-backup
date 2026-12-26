@@ -196,6 +196,7 @@ func TestCORSPreflightHeaders(t *testing.T) {
 	assert.Contains(methods, http.MethodPatch, "preflight methods should include PATCH")
 	headers := w.Header().Get("Access-Control-Allow-Headers")
 	assert.NotEmpty(headers, "missing Access-Control-Allow-Headers")
+	assert.Contains(headers, "Prefer", "preflight must allow background photo builds")
 	assert.Contains(headers, "If-Match",
 		"preflight must allow If-Match for settings and saved-view concurrency tokens")
 	assert.Contains(headers, "X-Request-Id",
@@ -207,39 +208,20 @@ func TestCORSPreflightHeaders(t *testing.T) {
 
 func TestCORSExposeHeaders(t *testing.T) {
 	t.Parallel()
+	const exposed = "ETag, X-New-Person-ETag, X-Msgvault-Archive-Upgrade, X-Msgvault-Analytics-Refresh, X-Msgvault-Analytics-Engine, Preference-Applied"
+	const dashboard = "http://dashboard.example"
 	tests := []struct {
-		name           string
-		allowedOrigins []string
-		origin         string
-		wantExposed    string
+		name, allowedOrigin, origin, wantExposed string
 	}{
-		{
-			name:           "exact origin exposes ETag",
-			allowedOrigins: []string{"http://dashboard.example"},
-			origin:         "http://dashboard.example",
-			wantExposed:    "ETag, X-New-Person-ETag, X-Msgvault-Archive-Upgrade, X-Msgvault-Analytics-Refresh, X-Msgvault-Analytics-Engine",
-		},
-		{
-			name:           "wildcard origin exposes ETag",
-			allowedOrigins: []string{"*"},
-			origin:         "http://localhost:3000",
-			wantExposed:    "ETag, X-New-Person-ETag, X-Msgvault-Archive-Upgrade, X-Msgvault-Analytics-Refresh, X-Msgvault-Analytics-Engine",
-		},
-		{
-			name:           "unlisted origin gets no expose header",
-			allowedOrigins: []string{"http://dashboard.example"},
-			origin:         "http://attacker.example",
-			wantExposed:    "",
-		},
+		{"exact origin", dashboard, dashboard, exposed},
+		{"wildcard origin", "*", "http://localhost:3000", exposed},
+		{"unlisted origin", dashboard, "http://attacker.example", ""},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := CORSConfig{
-				AllowedOrigins: tt.allowedOrigins,
-				AllowedMethods: defaultCORSAllowedMethods(),
-				AllowedHeaders: defaultCORSAllowedHeaders(),
-			}
+			cfg := DefaultCORSConfig()
+			cfg.AllowedOrigins = []string{tt.allowedOrigin}
 			handler := CORSMiddleware(cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("ETag", `"etag-a"`)
 				w.WriteHeader(http.StatusOK)

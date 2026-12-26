@@ -115,32 +115,17 @@ func (s *Server) handleVisualStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
-type visualPass = func(context.Context, operations.PassScope) error
-
-func (s *Server) SetVisualBackgroundOperations(build, run visualPass) {
+func (s *Server) SetVisualBackgroundOperations(build, run func(context.Context, operations.PassScope) error) {
 	s.vectorMu.Lock()
 	s.bgBuild, s.bgRun = build, run
 	s.vectorMu.Unlock()
 }
 
-func selectVisualPass(w http.ResponseWriter, r *http.Request, bounded, background visualPass) visualPass {
-	if background != nil && r.Header.Get("Prefer") == "respond-async" {
-		return func(ctx context.Context, scope operations.PassScope) error {
-			if err := background(ctx, scope); err != nil {
-				return err
-			}
-			w.Header().Set("Preference-Applied", "respond-async")
-			return nil
-		}
-	}
-	return bounded
-}
-
 func (s *Server) handleVisualRun(w http.ResponseWriter, r *http.Request) {
 	s.vectorMu.RLock()
-	run, statusFn := selectVisualPass(w, r, s.visualRun, s.bgRun), s.visualStatus
+	run, background, statusFn := s.visualRun, s.bgRun, s.visualStatus
 	s.vectorMu.RUnlock()
-	s.runVisualOperation(w, r, run, statusFn, visualOperationResume, nil, "visual_resume_failed")
+	s.runVisualOperation(w, r, run, background, statusFn, visualOperationResume, nil, "visual_resume_failed")
 }
 
 func (s *Server) handleVisualBuild(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +138,7 @@ func (s *Server) handleVisualBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.vectorMu.RLock()
-	build, statusFn := selectVisualPass(w, r, s.visualBuild, s.bgBuild), s.visualStatus
+	build, background, statusFn := s.visualBuild, s.bgBuild, s.visualStatus
 	s.vectorMu.RUnlock()
 	if !*request.Consent && statusFn != nil {
 		status, err := statusFn(r.Context(), false)
@@ -166,7 +151,7 @@ func (s *Server) handleVisualBuild(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.runVisualOperation(w, r, build, statusFn, visualOperationBuild, nil, "visual_build_failed")
+	s.runVisualOperation(w, r, build, background, statusFn, visualOperationBuild, nil, "visual_build_failed")
 }
 
 func (s *Server) handleVisualRetry(w http.ResponseWriter, r *http.Request) {
@@ -187,18 +172,20 @@ func (s *Server) handleVisualRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	s.runVisualOperation(w, r, func(ctx context.Context, scope operations.PassScope) error {
 		return retry(ctx, scope, request.MessageID, request.BlobHash)
-	}, statusFn, visualOperationRetry, &request, "visual_retry_failed")
+	}, nil, statusFn, visualOperationRetry, &request, "visual_retry_failed")
 }
 
 func (s *Server) runVisualOperation(
-	w http.ResponseWriter,
-	r *http.Request,
-	run func(context.Context, operations.PassScope) error,
+	w http.ResponseWriter, r *http.Request, run, background func(context.Context, operations.PassScope) error,
 	statusFn func(context.Context, bool) (visual.Status, error),
 	action visualOperationAction,
 	target *visualRetryRequest,
 	errorCode string,
 ) {
+	async := background != nil && r.Header.Get("Prefer") == "respond-async"
+	if async {
+		run = background
+	}
 	if run == nil || statusFn == nil {
 		writeError(w, http.StatusServiceUnavailable, "visual_search_not_ready", "Visual attachment search is not initialized")
 		return
@@ -229,6 +216,9 @@ func (s *Server) runVisualOperation(
 	if err := run(r.Context(), scope); err != nil {
 		writeError(w, http.StatusBadGateway, errorCode, err.Error())
 		return
+	}
+	if async {
+		w.Header().Set("Preference-Applied", "respond-async")
 	}
 	// Operation responses feed polling loops after every pass, so they skip
 	// the full coverage scan and report only progress counters.

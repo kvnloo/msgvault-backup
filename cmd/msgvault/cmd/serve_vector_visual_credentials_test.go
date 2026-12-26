@@ -28,7 +28,6 @@ import (
 	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/docbank/document/voyage/voyagetest"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
@@ -296,12 +295,12 @@ func TestBuiltinVisualRetrySkipsMissingFilesAndActivatesSearch(t *testing.T) {
 	fingerprint := runtime.Generation.Fingerprint
 	runtime.Reconciler, err = visual.NewReconciler(st, opener, visual.ReconcileConfig{GenerationID: runtime.Generation.ID, ConsumerKey: "visual/" + fingerprint, PageSize: 2, MaxScanPagesPerPass: 1, LeaseOwner: "visual/" + fingerprint, LeaseDuration: 6 * time.Minute, MediaPolicy: builtin.VisualPolicy(), ContextPolicy: visual.ContextPolicy{ExcludeContext: true, InputVersion: fingerprint, EligibilityVersion: fingerprint}})
 	require.NoError(t, err)
-	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
+	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newScheduledVisualScope()))
 	for i := 1; i <= 4; i++ {
 		delete(opener, fmt.Sprintf("%064x", i))
 	}
 	outage.Store(false)
-	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
+	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newScheduledVisualScope()))
 	_, err = st.ActiveVisualGeneration(t.Context())
 	require.NoError(t, err)
 	search, err := visual.NewSearchService(st, runtime.Provider, runtime.Backend, true)
@@ -612,14 +611,14 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 		opener[hash] = opener[fmt.Sprintf("%064x", 3)]
 		require.NoError(t, st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{Filename: "photo.jpg", MIMEType: "image/jpeg", StoragePath: hash[:2] + "/" + hash, ContentHash: hash, Size: int64(len(opener[hash])), Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:1"}))
 		if i == 3 {
-			require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
+			require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newScheduledVisualScope()))
 			response, err := search.Search(t.Context(), visual.SearchQuery{Text: "dog on the beach", Limit: 10})
 			require.NoError(t, err)
 			require.Len(t, response.Results, 2)
 		}
 	}
 	fail.Store(true)
-	err = runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
+	err = runBuiltinVisualJob(t.Context(), runtime, builtin, newScheduledVisualScope())
 	require.ErrorIs(t, err, visual.ErrProviderUnauthorized)
 }
 
@@ -665,7 +664,7 @@ func TestBuiltinVisualOutageDoesNotReplaceGeneration(t *testing.T) {
 			require.True(t, ok)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			require.NoError(t, runBuiltinVisualJob(ctx, runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
+			require.NoError(t, runBuiltinVisualJob(ctx, runtime, builtin, newScheduledVisualScope()))
 			generation, err := st.GetVisualGeneration(t.Context(), runtime.Generation.ID)
 			require.NoError(t, err)
 			assert.Equal(t, store.VisualGenerationBuilding, generation.State)
