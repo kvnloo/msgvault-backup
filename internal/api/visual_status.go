@@ -115,9 +115,30 @@ func (s *Server) handleVisualStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
+type visualPass = func(context.Context, operations.PassScope) error
+
+func (s *Server) SetVisualBackgroundOperations(build, run visualPass) {
+	s.vectorMu.Lock()
+	s.bgBuild, s.bgRun = build, run
+	s.vectorMu.Unlock()
+}
+
+func selectVisualPass(w http.ResponseWriter, r *http.Request, bounded, background visualPass) visualPass {
+	if background != nil && r.Header.Get("Prefer") == "respond-async" {
+		return func(ctx context.Context, scope operations.PassScope) error {
+			if err := background(ctx, scope); err != nil {
+				return err
+			}
+			w.Header().Set("Preference-Applied", "respond-async")
+			return nil
+		}
+	}
+	return bounded
+}
+
 func (s *Server) handleVisualRun(w http.ResponseWriter, r *http.Request) {
 	s.vectorMu.RLock()
-	run, statusFn := s.visualRun, s.visualStatus
+	run, statusFn := selectVisualPass(w, r, s.visualRun, s.bgRun), s.visualStatus
 	s.vectorMu.RUnlock()
 	s.runVisualOperation(w, r, run, statusFn, visualOperationResume, nil, "visual_resume_failed")
 }
@@ -132,7 +153,7 @@ func (s *Server) handleVisualBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.vectorMu.RLock()
-	build, statusFn := s.visualBuild, s.visualStatus
+	build, statusFn := selectVisualPass(w, r, s.visualBuild, s.bgBuild), s.visualStatus
 	s.vectorMu.RUnlock()
 	if !*request.Consent && statusFn != nil {
 		status, err := statusFn(r.Context(), false)

@@ -48,6 +48,8 @@ func TestMultimodalBuildAsksForYesOnlyForHostedProviders(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				if tc.builtin {
+					assert.Equal(t, "respond-async", r.Header.Get("Prefer"))
+					w.Header().Set("Preference-Applied", "respond-async")
 					_, _ = io.WriteString(w, `{"local":true,"retryable":1,"generation":{"state":"building"}}`)
 					return
 				}
@@ -100,4 +102,26 @@ func TestMultimodalBuildRefusesLocalHostedProviderWithoutStartingDaemon(t *testi
 
 	require.ErrorContains(t, err, "pass --yes")
 	assert.NoFileExists(t, filepath.Join(cfg.HomeDir, "daemon.lock"))
+}
+
+func TestMultimodalBuildOlderDaemonFinishesBoundedPasses(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"status":"ok"}`)
+	})
+	mux.HandleFunc("/api/v1/multimodal/build", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"local":true,"generation":{"state":"building"}}`)
+	})
+	mux.HandleFunc("/api/v1/multimodal/run", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"local":true,"generation":{"state":"active"},"reconciliation_complete":true,"current":2,"eligible":2}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	cmd := cloneCommandDefinition(multimodalBuildCmd, "build")
+	cmd.SetContext(configureRemoteDaemonForTest(t, server.URL))
+	var output bytes.Buffer
+	cmd.SetErr(&output)
+	require.NoError(t, multimodalBuildCmd.RunE(cmd, nil))
+	assert.Contains(t, output.String(), "2/2 current")
+	assert.NotContains(t, output.String(), "background")
 }

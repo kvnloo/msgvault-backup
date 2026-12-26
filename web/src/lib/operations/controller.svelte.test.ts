@@ -468,6 +468,7 @@ describe('OperationsController', () => {
 
     const actionRequest = requests.find((request) => request.method === 'POST')!;
     expect(new URL(actionRequest.url).pathname).toBe(actionPath);
+    expect(actionRequest.headers.get('Prefer')).toBe(action === 'carddav_sync' ? null : 'respond-async');
     expect(body === undefined ? await actionRequest.text() : await actionRequest.json()).toEqual(body ?? '');
     expect(reads).toBe(4);
     expect(controller.snapshot.actionPending).toBeNull();

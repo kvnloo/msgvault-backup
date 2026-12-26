@@ -210,7 +210,7 @@ func publishVisualVectorFeatures(s *store.Store, apiServer *api.Server, sched *s
 		})
 	}
 	if _, builtin := vf.Visual.Provider.(*visual.BuiltinProvider); builtin {
-		resume = func(ctx context.Context, scope operations.PassScope) error {
+		queue := func(ctx context.Context, scope operations.PassScope) error {
 			if err := requireVisualConsent(ctx, vf.Visual); err != nil {
 				return err
 			}
@@ -218,12 +218,12 @@ func publishVisualVectorFeatures(s *store.Store, apiServer *api.Server, sched *s
 			_, err := sched.StartJob(visualJobName, true)
 			return err
 		}
-		build = func(ctx context.Context, scope operations.PassScope) error {
+		apiServer.SetVisualBackgroundOperations(func(ctx context.Context, scope operations.PassScope) error {
 			if err := vf.Visual.Archive.ConsentVisualGeneration(ctx, vf.Visual.Generation.ID, vf.Visual.PolicyFingerprint); err != nil {
 				return err
 			}
-			return resume(ctx, scope)
-		}
+			return queue(ctx, scope)
+		}, queue)
 	}
 	apiServer.SetVisualOperations(build, resume, func(
 		runCtx context.Context, scope operations.PassScope, messageID int64, hash string,

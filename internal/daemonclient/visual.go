@@ -169,14 +169,19 @@ func (c *Client) visualStatus(ctx context.Context, editors ...apiclient.RequestE
 	return &status, nil
 }
 
+func preferAsync(_ context.Context, req *http.Request) error {
+	req.Header.Set("Prefer", "respond-async")
+	return nil
+}
+
 func (c *Client) RunVisualBuildPass(ctx context.Context) (*visual.Status, error) {
 	response, err := APIResponse(c, func(client *apiclient.Client) (*generated.ResumeVisualAttachmentBuildResp, error) {
-		return client.ResumeVisualAttachmentBuildWithResponse(ctx)
+		return client.ResumeVisualAttachmentBuildWithResponse(ctx, preferAsync)
 	})
 	if err != nil {
 		return nil, err
 	}
-	var status visual.Status
+	status := visual.Status{Background: response.HTTPResponse.Header.Get("Preference-Applied") == "respond-async"}
 	if err := json.Unmarshal(response.Body, &status); err != nil {
 		return nil, err
 	}
@@ -185,12 +190,12 @@ func (c *Client) RunVisualBuildPass(ctx context.Context) (*visual.Status, error)
 
 func (c *Client) StartVisualBuildPass(ctx context.Context, consent bool) (*visual.Status, error) {
 	response, err := APIResponse(c, func(client *apiclient.Client) (*generated.StartVisualAttachmentBuildResp, error) {
-		return client.StartVisualAttachmentBuildWithResponse(ctx, &generated.StartVisualAttachmentBuildRequestOptions{Body: &generated.StartVisualAttachmentBuildBody{Consent: consent}})
+		return client.StartVisualAttachmentBuildWithResponse(ctx, &generated.StartVisualAttachmentBuildRequestOptions{Body: &generated.StartVisualAttachmentBuildBody{Consent: consent}}, preferAsync)
 	})
 	if err != nil {
 		return nil, err
 	}
-	var status visual.Status
+	status := visual.Status{Background: response.HTTPResponse.Header.Get("Preference-Applied") == "respond-async"}
 	if err := json.Unmarshal(response.Body, &status); err != nil {
 		return nil, err
 	}

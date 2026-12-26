@@ -726,7 +726,8 @@ func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, conf
 	})
 	srv := api.NewServerWithOptions(api.ServerOptions{
 		Config: c, Store: &storeAPIAdapter{store: st}, Logger: slog.New(slog.DiscardHandler),
-		VectorStatus: api.VectorStatusInitializing,
+		OperationHistoryReader: &storeAPIAdapter{store: st},
+		VectorStatus:           api.VectorStatusInitializing,
 	})
 	sched := scheduler.New(func(context.Context, string) error { return nil })
 	if gate != nil {
@@ -774,7 +775,7 @@ func TestVisualHTTPBuildConsent(t *testing.T) {
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
 			assert.True(t, status.Local)
 
-			response = serveVisualOperationRequest(t, router, "/api/v1/multimodal/build", `{"consent":false}`)
+			response = serveVisualOperationRequest(t, preferBackground(router), "/api/v1/multimodal/build", `{"consent":false}`)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			waitFailedVisualJob(t, sched)
 			assert.Len(t, visualOperationRuns(t, st), 1)
@@ -1177,6 +1178,13 @@ func visualRequestKey(action, id string) string {
 	return fmt.Sprintf("http:visual:%s:%x", action, sha256.Sum256([]byte("msgvault:visual-operation:v1\x00"+action+"\x00"+id)))
 }
 
+func preferBackground(router http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Prefer", "respond-async")
+		router.ServeHTTP(w, r)
+	})
+}
+
 func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 	for _, action := range []string{"build", "resume"} {
 		t.Run(action, func(t *testing.T) {
@@ -1194,7 +1202,7 @@ func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 					return "", errors.New("download failed")
 				}, nil, "local")
 			})
-			router := srv.Router()
+			router := preferBackground(srv.Router())
 			path, body := "/api/v1/multimodal/build", `{"consent":false}`
 			if action == "resume" {
 				path, body = "/api/v1/multimodal/run", ""
@@ -1208,6 +1216,7 @@ func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 			}
 			response := serveVisualOperationRequest(t, router, path, body)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			assert.Equal(t, "respond-async", response.Header().Get("Preference-Applied"))
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
@@ -1237,6 +1246,7 @@ func TestVisualHTTPQueuedBuildKeepsFirstRequestAcrossSync(t *testing.T) {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/multimodal/build", strings.NewReader(`{"consent":false}`))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-Request-ID", id)
+		request.Header.Set("Prefer", "respond-async")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
@@ -1257,4 +1267,37 @@ func TestVisualHTTPQueuedBuildKeepsFirstRequestAcrossSync(t *testing.T) {
 	require.NotNil(t, runs[0].Trigger)
 	require.NotNil(t, runs[1].Trigger)
 	assert.ElementsMatch(t, []operations.Trigger{operations.TriggerManual, operations.TriggerScheduled}, []operations.Trigger{*runs[0].Trigger, *runs[1].Trigger})
+}
+
+func TestVisualHTTPOlderCLIFinishesLocalBuild(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	srv, _, _ := startVisualHTTPServer(t, "legacy", nil, func(vf *visualFeatures) {
+		vf.PolicyFingerprint = "local"
+		vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return "", errors.New("unexpected download for empty archive")
+		}, nil, "local")
+	})
+	defer close(release)
+	router := srv.Router()
+	response := serveVisualOperationRequest(t, router, "/api/v1/multimodal/build", `{"consent":false}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var status visual.Status
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+	if status.Generation.State != store.VisualGenerationActive {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("build returned without completing or starting a job")
+		}
+		response = serveVisualOperationRequest(t, router, "/api/v1/multimodal/run", "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+	}
+	assert.Equal(t, store.VisualGenerationActive, status.Generation.State)
+	assert.True(t, status.ReconciliationComplete)
 }
