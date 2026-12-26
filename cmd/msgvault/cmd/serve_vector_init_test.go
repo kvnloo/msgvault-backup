@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
@@ -1310,6 +1311,36 @@ func TestVisualHTTPQueuedBuildRechecksAccountsBeforeDownload(t *testing.T) {
 	assert.Equal(t, operations.StateFailed, runs[0].State)
 	require.NotNil(t, runs[0].Trigger)
 	assert.Equal(t, operations.TriggerManual, *runs[0].Trigger)
+}
+
+type visualWaiter struct{ visualTestGate }
+
+func (visualWaiter) ShouldYield() bool { return true }
+
+func TestVisualJobKeepsDownloadAliveForWaiter(t *testing.T) {
+	_, st, sched, _ := startVisualHTTPServer(t, "waiter", nil, func(vf *visualFeatures) {
+		vf.PolicyFingerprint = "local"
+		vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
+			select {
+			case <-jobctx.PreemptionSignal(ctx):
+			case <-time.After(time.Second):
+				return "", errors.New("no preemption request")
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+				return "", errors.New("download finished")
+			}
+		}, nil, "local")
+	})
+	gen, err := st.BuildingVisualGeneration(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
+	release := make(chan struct{})
+	close(release)
+	sched.WithWorkTracker(visualWaiter{visualTestGate{release: release}}).WithYieldPollInterval(time.Millisecond)
+	require.ErrorContains(t, sched.TriggerJob(visualJobName), "download finished")
 }
 
 func TestVisualJobYieldDoesNotLogFailure(t *testing.T) {

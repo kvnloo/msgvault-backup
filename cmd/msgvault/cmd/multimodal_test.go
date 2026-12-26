@@ -21,10 +21,9 @@ func TestMultimodalBuildAsksForYesOnlyForHostedProviders(t *testing.T) {
 		remote  bool
 		builtin bool
 		yes     bool
-		older   bool
 	}{
 		{name: "local builtin", builtin: true},
-		{name: "older daemon", remote: true, builtin: true, older: true},
+		{name: "remote builtin", remote: true, builtin: true},
 		{name: "remote hosted", remote: true},
 		{name: "remote hosted confirmed", remote: true, yes: true},
 	} {
@@ -50,20 +49,16 @@ func TestMultimodalBuildAsksForYesOnlyForHostedProviders(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				if tc.builtin {
-					assert.Equal(t, "respond-async", r.Header.Get("Prefer"))
-					if tc.older {
-						_, _ = io.WriteString(w, `{"local":true,"generation":{"state":"building"}}`)
-						return
-					}
-					w.Header().Set("Preference-Applied", "respond-async")
-					_, _ = io.WriteString(w, `{"local":true,"retryable":1,"generation":{"state":"building"}}`)
+					assert.Empty(t, r.Header.Get("Prefer"))
+					_, _ = io.WriteString(w, `{"local":true,"generation":{"state":"building"}}`)
 					return
 				}
 				_, _ = io.WriteString(w, `{"local":false`+
 					`,"reconciliation_complete":true,"generation":{"state":"active"}}`)
 			})
-			if tc.older {
-				mux.HandleFunc("/api/v1/multimodal/run", func(w http.ResponseWriter, _ *http.Request) {
+			if tc.builtin {
+				mux.HandleFunc("/api/v1/multimodal/run", func(w http.ResponseWriter, r *http.Request) {
+					assert.Empty(t, r.Header.Get("Prefer"))
 					_, _ = io.WriteString(w, `{"local":true,"generation":{"state":"active"},"reconciliation_complete":true,"current":2,"eligible":2}`)
 				})
 			}
@@ -87,10 +82,8 @@ func TestMultimodalBuildAsksForYesOnlyForHostedProviders(t *testing.T) {
 
 			err := multimodalBuildCmd.RunE(cmd, nil)
 
-			if tc.older {
+			if tc.builtin {
 				assert.Contains(t, output.String(), "2/2 current")
-			} else if tc.builtin {
-				assert.Contains(t, output.String(), "background")
 			}
 			if tc.builtin || tc.yes {
 				require.NoError(t, err)

@@ -422,6 +422,16 @@ func TestOperationStatusAdvertisesOnlySafeTypedActions(t *testing.T) {
 	w = doGet(t.Context(), srv, "/api/v1/operations/status")
 	require.NoError(json.Unmarshal(w.Body.Bytes(), &body))
 	assert.Equal([]operations.ActionID{operations.ActionVisualResume}, body.Lanes[6].SupportedActions)
+	for _, job := range []JobStatus{
+		{Name: "multimodal-attachments", Queued: true},
+		{Name: "multimodal-attachments", Running: true},
+	} {
+		srv.scheduler = &mockScheduler{jobStatuses: []JobStatus{job}}
+		w = doGet(t.Context(), srv, "/api/v1/operations/status")
+		require.NoError(json.Unmarshal(w.Body.Bytes(), &body))
+		assert.Empty(body.Lanes[6].SupportedActions, "job: %+v", job)
+	}
+	srv.scheduler = nil
 	controller.mu.Lock()
 	controller.cfg.CardDAV.Username = "mismatched-user"
 	controller.mu.Unlock()

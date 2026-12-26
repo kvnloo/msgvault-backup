@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
@@ -505,7 +506,7 @@ func runBuiltinVisualJob(ctx context.Context, vf *visualFeatures, builtin *visua
 			total.Succeeded += result.Succeeded
 			total.Failed += result.Failed
 			total.Skipped += result.Skipped
-			if err != nil || (result.Published == 0 && result.Terminal == 0 && !result.PageLimitReached) {
+			if err != nil || jobctx.PreemptionRequested(ctx) || (result.Published == 0 && result.Terminal == 0 && !result.PageLimitReached) {
 				return total, err
 			}
 		}
@@ -533,7 +534,7 @@ func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *conf
 		sched.SetVisualPostSyncJob(func(ctx context.Context) error { return runScheduled(ctx, newScheduledVisualScope()) })
 	}
 	schedule := cfg.Vector.Multimodal.Schedule.Cron
-	return sched.AddJob(scheduler.Job{Name: visualJobName, Schedule: schedule, Preemptible: true, Run: func(ctx context.Context) error {
+	return sched.AddJob(scheduler.Job{Name: visualJobName, Schedule: schedule, Preemptible: true, CooperativePreemption: true, Run: func(ctx context.Context) error {
 		scope := newScheduledVisualScope()
 		err := runScheduled(ctx, *cmp.Or(vf.requested.Swap(nil), &scope))
 		// The scheduler logs failures of a cancelled run itself.

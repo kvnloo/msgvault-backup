@@ -850,6 +850,10 @@ func (s *Server) operationLaneConfigured(
 	}
 }
 
+func activeVisualJob(job JobStatus) bool {
+	return job.Name == "multimodal-attachments" && (job.Queued || job.Running)
+}
+
 func (s *Server) operationVisualAdvertisement(ctx context.Context) (bool, []operations.ActionID) {
 	s.vectorMu.RLock()
 	build, run, statusFn := s.visualBuild, s.visualRun, s.visualStatus
@@ -858,7 +862,7 @@ func (s *Server) operationVisualAdvertisement(ctx context.Context) (bool, []oper
 		return false, []operations.ActionID{}
 	}
 	status, err := statusFn(ctx, false)
-	if err != nil {
+	if err != nil || s.scheduler != nil && slices.ContainsFunc(s.scheduler.JobStatus(), activeVisualJob) {
 		return true, []operations.ActionID{}
 	}
 	switch status.Generation.State {

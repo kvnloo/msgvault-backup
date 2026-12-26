@@ -219,10 +219,6 @@ func runVisualBuildLoop(cmd *cobra.Command, start, confirmed bool) error {
 		if err != nil {
 			return err
 		}
-		if status.Background {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Photo indexing continues in the background.")
-			return nil
-		}
 		if status.ReconciliationComplete {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "visual embeddings: %d/%d current, %d stale, journal lag %d\n",
 				status.Current, status.Eligible, status.Stale, status.JournalLag)

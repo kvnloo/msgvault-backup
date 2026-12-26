@@ -6387,8 +6387,8 @@ requires a probed capability manifest. See
 | Subcommand | Purpose |
 |---|---|
 | `probe --seeds <dir> --output <file> --yes` | Send synthetic fixtures to Voyage and write a capability manifest. `--output` (alias `--out`) requires a new file path. `--fixtures` keeps the generated fixtures instead of using a temporary directory. |
-| `build [--yes]` | Build the visual index. Hosted providers require `--yes`, which records consent for the configured generation. With the built-in model, the command starts any needed download and returns while the download and indexing continue in the background. |
-| `resume` | Continue a build you already started or consented to. With the built-in model, it continues in the background. |
+| `build [--yes]` | Build the visual index. Hosted providers require `--yes`, which records consent for the configured generation. With the built-in model, the command waits for any needed download and indexing to finish. |
+| `resume` | Continue a build you already started or consented to. The command waits for indexing to finish. |
 | `status [--json]` | Report generation state and coverage. |
 | `retry --message <id> --hash <sha256>` | Retry one attachment occurrence. |
 | `retire <generation-id> --yes` | Retire one generation and delete its vectors. Original attachments remain archived. |
