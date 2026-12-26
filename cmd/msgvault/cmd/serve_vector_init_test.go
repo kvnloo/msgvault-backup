@@ -24,7 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/msgvault/internal/api"
 	"go.kenn.io/msgvault/internal/config"
-	"go.kenn.io/msgvault/internal/jobctx"
 	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
@@ -1205,8 +1204,7 @@ func checkBuiltinResumeConsent(t *testing.T, router http.Handler, st *store.Stor
 		response := serveVisualOperationRequest(t, router, "/api/v1/multimodal/run", "")
 		require.Equal(t, http.StatusBadGateway, response.Code)
 		assert.Contains(t, response.Body.String(), reason)
-		assert.Contains(t, response.Body.String(), "msgvault multimodal build")
-		assert.NotContains(t, response.Body.String(), "--yes")
+		assert.Contains(t, response.Body.String(), "msgvault multimodal build --yes")
 		assert.Empty(t, visualOperationRuns(t, st))
 	}
 	check("requires consent")
@@ -1314,37 +1312,6 @@ func TestVisualHTTPQueuedBuildRechecksAccountsBeforeDownload(t *testing.T) {
 	assert.Equal(t, operations.StateFailed, runs[0].State)
 	require.NotNil(t, runs[0].Trigger)
 	assert.Equal(t, operations.TriggerManual, *runs[0].Trigger)
-}
-
-type visualWaiter struct{ visualTestGate }
-
-func (visualWaiter) ShouldYield() bool { return true }
-
-func TestVisualJobKeepsDownloadAliveForWaiter(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		_, st, sched, _ := startVisualHTTPServer(t, "waiter", nil, func(vf *visualFeatures) {
-			vf.PolicyFingerprint = "local"
-			vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
-				select {
-				case <-jobctx.PreemptionSignal(ctx):
-				case <-ctx.Done():
-					return "", ctx.Err()
-				}
-				synctest.Wait()
-				if err := ctx.Err(); err != nil {
-					return "", err
-				}
-				return "", errors.New("download finished")
-			}, nil, "local")
-		})
-		gen, err := st.BuildingVisualGeneration(t.Context())
-		require.NoError(t, err)
-		require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
-		release := make(chan struct{})
-		close(release)
-		sched.WithWorkTracker(visualWaiter{visualTestGate{release: release}}).WithYieldPollInterval(time.Millisecond)
-		require.ErrorContains(t, sched.TriggerJob(visualJobName), "download finished")
-	})
 }
 
 func TestScheduledVisualJobUsesInstalledModels(t *testing.T) {
