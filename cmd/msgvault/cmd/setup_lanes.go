@@ -439,6 +439,14 @@ func visualSearchLane(cfg *config.Config, env setupEnvironment) laneStatus {
 			lane.State = laneStateOff
 		}
 		lane.Reason = "runs on this computer"
+		if multimodal.Enabled {
+			lane.Consent = env.consentState(func(s setupConsentState) bool { return s.Visual })
+			if lane.Consent == consentMissing {
+				lane.State = laneStatePending
+				lane.Reason = "photo search downloads up to 710 MB the first time"
+				lane.Next = []string{setupServerVisualBuild}
+			}
+		}
 		lane.Schedule = embedScheduleSummary(multimodal.Schedule)
 		return lane
 	}

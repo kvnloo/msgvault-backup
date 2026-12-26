@@ -185,7 +185,7 @@ var multimodalStatusCmd = &cobra.Command{
 }
 
 var multimodalBuildCmd = &cobra.Command{
-	Use: multimodalBuildSubcommand, Short: "Consent and build visual attachment embeddings", Args: cobra.NoArgs,
+	Use: multimodalBuildSubcommand, Short: "Build visual attachment embeddings (first local build downloads up to 710 MB)", Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		state := invocationFromCommand(cmd)
 		if !multimodalBuildYes && !IsRemoteMode(state) && state.cfg.Vector.Multimodal.Provider != "builtin" {
@@ -217,6 +217,10 @@ func runVisualBuildLoop(cmd *cobra.Command, start, confirmed bool) error {
 		first = false
 		if err != nil {
 			return err
+		}
+		if status.Local {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Photo indexing continues in the background.")
+			return nil
 		}
 		if status.ReconciliationComplete {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "visual embeddings: %d/%d current, %d stale, journal lag %d\n",

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -46,7 +47,11 @@ func TestMultimodalBuildAsksForYesOnlyForHostedProviders(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"local":`+strconv.FormatBool(tc.builtin)+
+				if tc.builtin {
+					_, _ = io.WriteString(w, `{"local":true,"retryable":1,"generation":{"state":"building"}}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"local":false`+
 					`,"reconciliation_complete":true,"generation":{"state":"active"}}`)
 			})
 			server := httptest.NewServer(mux)
@@ -64,10 +69,14 @@ func TestMultimodalBuildAsksForYesOnlyForHostedProviders(t *testing.T) {
 				_, err := daemonRuntimeStore(dataDir).Write(rt.Record)
 				require.NoError(t, err)
 			}
-			cmd.SetErr(io.Discard)
+			var output bytes.Buffer
+			cmd.SetErr(&output)
 
 			err := multimodalBuildCmd.RunE(cmd, nil)
 
+			if tc.builtin {
+				assert.Contains(t, output.String(), "background")
+			}
 			if tc.builtin || tc.yes {
 				require.NoError(t, err)
 			} else {

@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"context"
+	"sync/atomic"
 
+	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/providercredentials"
 	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
@@ -13,6 +15,8 @@ import (
 )
 
 type visualFeatures struct {
+	// The first manual request owns the queued job's history entry.
+	requested  atomic.Pointer[operations.PassScope]
 	Archive    *store.Store
 	Backend    visual.Backend
 	Provider   visual.Provider

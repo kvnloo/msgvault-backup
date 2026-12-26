@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -701,14 +702,14 @@ func TestScheduledVisualPassRecordsPreflightFailure(t *testing.T) {
 
 // startVisualHTTPServer registers a visual runtime on an API server the way
 // daemon startup does. configure sets what the runtime needs beyond its archive.
-func startVisualHTTPServer(t *testing.T, name string, configure func(*visualFeatures)) (*api.Server, *store.Store) {
+func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, configure func(*visualFeatures)) (*api.Server, *store.Store, *scheduler.Scheduler) {
 	t.Helper()
 	require := require.New(t)
 	c := config.NewDefaultConfig()
 	c.Vector.Enabled = false
 	c.Vector.Multimodal.Enabled = true
 	c.Vector.Multimodal.Schedule.Cron = ""
-	c.Vector.Multimodal.Schedule.RunAfterSync = false
+	c.Vector.Multimodal.Schedule.RunAfterSync = gate != nil
 	testCtx := withTestConfig(t, c)
 	st := testutil.NewSQLiteTestStore(t)
 	generation, err := st.EnsureVisualGeneration(testCtx, store.VisualGenerationSpec{
@@ -727,19 +728,24 @@ func startVisualHTTPServer(t *testing.T, name string, configure func(*visualFeat
 		Config: c, Store: &storeAPIAdapter{store: st}, Logger: slog.New(slog.DiscardHandler),
 		VectorStatus: api.VectorStatusInitializing,
 	})
-	handle := startVectorInit(testCtx, st, "/tmp/msgvault.db", nil, srv, scheduler.New(nil))
+	sched := scheduler.New(func(context.Context, string) error { return nil })
+	if gate != nil {
+		sched.WithWorkTracker(gate)
+	}
+	handle := startVectorInit(testCtx, st, "/tmp/msgvault.db", nil, srv, sched)
 	require.True(handle.WaitTimeout(5 * time.Second))
 	t.Cleanup(func() { handle.CloseFeatures(testDiscardLogger()) })
-	return srv, st
+	t.Cleanup(func() { <-sched.Stop().Done() })
+	return srv, st, sched
 }
 
 func TestVisualHTTPBuildConsent(t *testing.T) {
 	for _, provider := range []string{"hosted", "built-in"} {
 		t.Run(provider, func(t *testing.T) {
-			srv, st := startVisualHTTPServer(t, provider+"-consent", func(vf *visualFeatures) {
+			srv, st, sched := startVisualHTTPServer(t, provider+"-consent", nil, func(vf *visualFeatures) {
 				vf.PolicyFingerprint = "test-policy"
 				if provider == "built-in" {
-					vf.Provider = visual.NewBuiltinProvider(nil, nil, "visual-status-builtin")
+					vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) { return "", errors.New("download failed") }, nil, "visual-status-builtin")
 				}
 			})
 			router := srv.Router()
@@ -770,6 +776,7 @@ func TestVisualHTTPBuildConsent(t *testing.T) {
 
 			response = serveVisualOperationRequest(t, router, "/api/v1/multimodal/build", `{"consent":false}`)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			waitFailedVisualJob(t, sched)
 			assert.Len(t, visualOperationRuns(t, st), 1)
 		})
 	}
@@ -779,7 +786,7 @@ func TestVisualHTTPProductionRegistrationRecordsBuildResumeAndRetryPasses(t *tes
 	require := require.New(t)
 	assert := assert.New(t)
 	scopeChecks := 0
-	srv, st := startVisualHTTPServer(t, "http-production-registration", func(vf *visualFeatures) {
+	srv, st, _ := startVisualHTTPServer(t, "http-production-registration", nil, func(vf *visualFeatures) {
 		vf.PolicyFingerprint = "private-policy-fingerprint"
 		vf.ScopeCheck = func(context.Context) error {
 			scopeChecks++
@@ -1085,4 +1092,169 @@ message_types = ["email"]
 			}
 		})
 	}
+}
+
+type visualTestGate struct {
+	scheduler.WorkTracker
+	release      chan struct{}
+	postSyncDone chan struct{}
+}
+
+func (g visualTestGate) BeginLabeledWorkContext(ctx context.Context, label string) (func(), bool) {
+	switch label {
+	case "multimodal-attachments":
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-g.release:
+		}
+	case "post-sync multimodal indexing":
+		return func() { close(g.postSyncDone) }, true
+	}
+	return func() {}, true
+}
+
+func triggerVisualSync(t *testing.T, sched *scheduler.Scheduler, gate visualTestGate) {
+	t.Helper()
+	require.NoError(t, sched.AddAccount("sync@example.test", "0 0 1 1 *"))
+	require.NoError(t, sched.TriggerSync("sync@example.test", false))
+	select {
+	case <-gate.postSyncDone:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "post-sync pass did not finish")
+	}
+}
+
+func TestBuiltinVisualWaitsForCurrentConsent(t *testing.T) {
+	for _, previous := range []bool{false, true} {
+		t.Run(fmt.Sprint(previous), func(t *testing.T) {
+			st := testutil.NewSQLiteTestStore(t)
+			ctx := t.Context()
+			if previous {
+				old, err := st.EnsureVisualGeneration(ctx, store.VisualGenerationSpec{Fingerprint: "previous", Model: "test", Dimension: 1024})
+				require.NoError(t, err)
+				require.NoError(t, st.ConsentVisualGeneration(ctx, old.ID, "previous"))
+				_, err = st.ActivateVisualGeneration(ctx, old.ID, 0)
+				require.NoError(t, err)
+			}
+			gen, err := st.EnsureVisualGeneration(ctx, store.VisualGenerationSpec{Fingerprint: "current", Model: "test", Dimension: 1024})
+			require.NoError(t, err)
+			calls := 0
+			provider := visual.NewBuiltinProvider(func(context.Context) (string, error) {
+				calls++
+				return "", errors.New("unexpected download")
+			}, nil, "current")
+			vf := &visualFeatures{Archive: st, Generation: gen, Provider: provider, PolicyFingerprint: "current"}
+			cfg := config.NewDefaultConfig()
+			cfg.Vector.Multimodal.Schedule.RunAfterSync = true
+			cfg.Vector.Multimodal.Schedule.Cron = "0 0 1 1 *"
+			gate := visualTestGate{release: make(chan struct{}), postSyncDone: make(chan struct{})}
+			close(gate.release)
+			sched := scheduler.New(func(context.Context, string) error { return nil }).WithWorkTracker(gate)
+			t.Cleanup(func() { <-sched.Stop().Done() })
+			require.NoError(t, registerVisualJob(sched, vf, cfg))
+			assert.NoError(t, sched.TriggerJob("multimodal-attachments"))
+			triggerVisualSync(t, sched, gate)
+			assert.Zero(t, calls)
+			assert.Empty(t, visualOperationRuns(t, st))
+		})
+	}
+}
+
+func waitFailedVisualJob(t *testing.T, sched *scheduler.Scheduler) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, job := range sched.JobStatus() {
+			if job.Name == visualJobName {
+				return !job.Queued && !job.Running && !job.Pending && job.LastError != ""
+			}
+		}
+		return false
+	}, 5*time.Second, time.Millisecond)
+}
+
+func visualRequestKey(action, id string) string {
+	return fmt.Sprintf("http:visual:%s:%x", action, sha256.Sum256([]byte("msgvault:visual-operation:v1\x00"+action+"\x00"+id)))
+}
+
+func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
+	for _, action := range []string{"build", "resume"} {
+		t.Run(action, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			srv, st, sched := startVisualHTTPServer(t, action, nil, func(vf *visualFeatures) {
+				vf.PolicyFingerprint = "local"
+				vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					case <-time.After(5 * time.Second):
+						return "", errors.New("request blocked on download")
+					}
+					return "", errors.New("download failed")
+				}, nil, "local")
+			})
+			router := srv.Router()
+			path, body := "/api/v1/multimodal/build", `{"consent":false}`
+			if action == "resume" {
+				path, body = "/api/v1/multimodal/run", ""
+				response := serveVisualOperationRequest(t, router, path, body)
+				require.Equal(t, http.StatusBadGateway, response.Code)
+				assert.Contains(t, response.Body.String(), "requires consent")
+				assert.Empty(t, visualOperationRuns(t, st))
+				gen, err := st.BuildingVisualGeneration(t.Context())
+				require.NoError(t, err)
+				require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
+			}
+			response := serveVisualOperationRequest(t, router, path, body)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "download did not start")
+			}
+			runs := visualOperationRuns(t, st)
+			require.Len(t, runs, 1)
+			assert.Equal(t, operations.StateRunning, runs[0].State)
+			require.NotNil(t, runs[0].Trigger)
+			assert.Equal(t, operations.TriggerManual, *runs[0].Trigger)
+			assert.Equal(t, []string{visualRequestKey(action, "private-http-operation-request-owner")}, visualInvocationKeys(t, st))
+			close(release)
+			waitFailedVisualJob(t, sched)
+			assert.Equal(t, operations.StateFailed, visualOperationRuns(t, st)[0].State)
+		})
+	}
+}
+
+func TestVisualHTTPQueuedBuildKeepsFirstRequestAcrossSync(t *testing.T) {
+	gate := &visualTestGate{release: make(chan struct{}), postSyncDone: make(chan struct{})}
+	srv, st, sched := startVisualHTTPServer(t, "queued", gate, func(vf *visualFeatures) {
+		vf.PolicyFingerprint = "local"
+		vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) { return "", errors.New("download failed") }, nil, "local")
+	})
+	router := srv.Router()
+	for _, id := range []string{"first-request", "second-request"} {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/multimodal/build", strings.NewReader(`{"consent":false}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Request-ID", id)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	}
+	assert.Empty(t, visualOperationRuns(t, st))
+	triggerVisualSync(t, sched, *gate)
+	runs := visualOperationRuns(t, st)
+	require.Len(t, runs, 1)
+	require.NotNil(t, runs[0].Trigger)
+	assert.Equal(t, operations.TriggerScheduled, *runs[0].Trigger)
+	close(gate.release)
+	waitFailedVisualJob(t, sched)
+	keys := visualInvocationKeys(t, st)
+	require.Len(t, keys, 2)
+	assert.Equal(t, visualRequestKey("build", "first-request"), keys[1])
+	runs = visualOperationRuns(t, st)
+	require.Len(t, runs, 2)
+	require.NotNil(t, runs[0].Trigger)
+	require.NotNil(t, runs[1].Trigger)
+	assert.ElementsMatch(t, []operations.Trigger{operations.TriggerManual, operations.TriggerScheduled}, []operations.Trigger{*runs[0].Trigger, *runs[1].Trigger})
 }

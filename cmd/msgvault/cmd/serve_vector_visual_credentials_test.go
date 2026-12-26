@@ -28,7 +28,9 @@ import (
 	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/docbank/document/voyage/voyagetest"
 	"go.kenn.io/msgvault/internal/config"
+	"go.kenn.io/msgvault/internal/operations"
 	"go.kenn.io/msgvault/internal/providercredentials"
+	"go.kenn.io/msgvault/internal/scheduler"
 	"go.kenn.io/msgvault/internal/store"
 	"go.kenn.io/msgvault/internal/testutil"
 	"go.kenn.io/msgvault/internal/vector/sqlitevec"
@@ -288,17 +290,18 @@ func TestBuiltinVisualRetrySkipsMissingFilesAndActivatesSearch(t *testing.T) {
 	cfg.Vector.ApplyDefaults()
 	runtime, err := newVisualRuntime(t.Context(), cfg.Vector, st, backend, opener, visualRuntimeCredential{HTTPClient: server.Client(), ConnectBuiltin: func(context.Context) (string, error) { return server.URL + "/v1", nil }})
 	require.NoError(t, err)
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), runtime.Generation.ID, runtime.PolicyFingerprint))
 	builtin, ok := runtime.Provider.(*visual.BuiltinProvider)
 	require.True(t, ok)
 	fingerprint := runtime.Generation.Fingerprint
 	runtime.Reconciler, err = visual.NewReconciler(st, opener, visual.ReconcileConfig{GenerationID: runtime.Generation.ID, ConsumerKey: "visual/" + fingerprint, PageSize: 2, MaxScanPagesPerPass: 1, LeaseOwner: "visual/" + fingerprint, LeaseDuration: 6 * time.Minute, MediaPolicy: builtin.VisualPolicy(), ContextPolicy: visual.ContextPolicy{ExcludeContext: true, InputVersion: fingerprint, EligibilityVersion: fingerprint}})
 	require.NoError(t, err)
-	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
+	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
 	for i := 1; i <= 4; i++ {
 		delete(opener, fmt.Sprintf("%064x", i))
 	}
 	outage.Store(false)
-	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
+	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
 	_, err = st.ActiveVisualGeneration(t.Context())
 	require.NoError(t, err)
 	search, err := visual.NewSearchService(st, runtime.Provider, runtime.Backend, true)
@@ -466,6 +469,11 @@ func TestKitVisualSetupReportsCredentials(t *testing.T) {
 	cfg.Vector.Multimodal.Enabled = true
 	cfg.Vector.Multimodal.Provider = "builtin"
 	assert.Equal(t, laneStateOn, visualSearchLane(cfg, setupEnvironment{}).State)
+	lane := visualSearchLane(cfg, setupEnvironment{consent: &setupConsentState{}})
+	assert.Equal(t, laneStatePending, lane.State)
+	assert.Contains(t, lane.Reason, "710 MB")
+	assert.Equal(t, []string{setupServerVisualBuild}, lane.Next)
+	assert.Equal(t, laneStateOn, visualSearchLane(cfg, setupEnvironment{consent: &setupConsentState{Visual: true}}).State)
 	cfg.Vector.Multimodal.Provider = "kit"
 	cfg.Vector.Multimodal.Endpoint = "https://embed.example.com/v1"
 	cfg.Vector.Multimodal.Model = "model"
@@ -560,6 +568,7 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 	cfg.Vector.ApplyDefaults()
 	runtime, err := newVisualRuntime(t.Context(), cfg.Vector, st, backend, opener, visualRuntimeCredential{HTTPClient: server.Client(), ConnectBuiltin: func(context.Context) (string, error) { return server.URL + "/v1", nil }})
 	require.NoError(t, err)
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), runtime.Generation.ID, runtime.PolicyFingerprint))
 	builtin, ok := runtime.Provider.(*visual.BuiltinProvider)
 	require.True(t, ok)
 	fingerprint := runtime.Generation.Fingerprint
@@ -569,7 +578,10 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 		MediaPolicy: builtin.VisualPolicy(), ContextPolicy: visual.ContextPolicy{ExcludeContext: true, InputVersion: fingerprint, EligibilityVersion: fingerprint},
 	})
 	require.NoError(t, err)
-	require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
+	sched := scheduler.New(nil)
+	t.Cleanup(func() { <-sched.Stop().Done() })
+	require.NoError(t, registerVisualJob(sched, runtime, cfg))
+	require.NoError(t, sched.TriggerJob(visualJobName))
 	status, err := runtime.Reconciler.Status(t.Context(), visual.ProviderUsage{}, false, false)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, status.Terminal)
@@ -593,14 +605,14 @@ func TestBuiltinVisualRuntimeIndexesAndSearches(t *testing.T) {
 		opener[hash] = opener[fmt.Sprintf("%064x", 3)]
 		require.NoError(t, st.UpsertAttachmentRecord(t.Context(), id, store.AttachmentWrite{Filename: "photo.jpg", MIMEType: "image/jpeg", StoragePath: hash[:2] + "/" + hash, ContentHash: hash, Size: int64(len(opener[hash])), Role: store.AttachmentRoleStandalone, RoleSource: store.AttachmentRoleSourceImporterSemantics, SourcePartKey: "part:1"}))
 		if i == 3 {
-			require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin))
+			require.NoError(t, runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
 			response, err := search.Search(t.Context(), visual.SearchQuery{Text: "dog on the beach", Limit: 10})
 			require.NoError(t, err)
 			require.Len(t, response.Results, 2)
 		}
 	}
 	fail.Store(true)
-	err = runBuiltinVisualJob(t.Context(), runtime, builtin)
+	err = runBuiltinVisualJob(t.Context(), runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
 	require.ErrorIs(t, err, visual.ErrProviderUnauthorized)
 }
 
@@ -641,11 +653,12 @@ func TestBuiltinVisualOutageDoesNotReplaceGeneration(t *testing.T) {
 			cfg.Vector.ApplyDefaults()
 			runtime, err := newVisualRuntime(t.Context(), cfg.Vector, st, backend, opener, visualRuntimeCredential{HTTPClient: server.Client(), ConnectBuiltin: func(context.Context) (string, error) { return server.URL + "/v1", nil }})
 			require.NoError(t, err)
+			require.NoError(t, st.ConsentVisualGeneration(t.Context(), runtime.Generation.ID, runtime.PolicyFingerprint))
 			builtin, ok := runtime.Provider.(*visual.BuiltinProvider)
 			require.True(t, ok)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			require.NoError(t, runBuiltinVisualJob(ctx, runtime, builtin))
+			require.NoError(t, runBuiltinVisualJob(ctx, runtime, builtin, newOperationPassScope("scheduled:visual", operations.TriggerScheduled)))
 			generation, err := st.GetVisualGeneration(t.Context(), runtime.Generation.ID)
 			require.NoError(t, err)
 			assert.Equal(t, store.VisualGenerationBuilding, generation.State)

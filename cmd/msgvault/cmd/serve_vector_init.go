@@ -209,6 +209,22 @@ func publishVisualVectorFeatures(s *store.Store, apiServer *api.Server, sched *s
 			return runVisualOnce(ctx, vf.Visual)
 		})
 	}
+	if _, builtin := vf.Visual.Provider.(*visual.BuiltinProvider); builtin {
+		resume = func(ctx context.Context, scope operations.PassScope) error {
+			if err := requireVisualConsent(ctx, vf.Visual); err != nil {
+				return err
+			}
+			vf.Visual.requested.CompareAndSwap(nil, &scope)
+			_, err := sched.StartJob(visualJobName, true)
+			return err
+		}
+		build = func(ctx context.Context, scope operations.PassScope) error {
+			if err := vf.Visual.Archive.ConsentVisualGeneration(ctx, vf.Visual.Generation.ID, vf.Visual.PolicyFingerprint); err != nil {
+				return err
+			}
+			return resume(ctx, scope)
+		}
+	}
 	apiServer.SetVisualOperations(build, resume, func(
 		runCtx context.Context, scope operations.PassScope, messageID int64, hash string,
 	) error {
@@ -253,7 +269,7 @@ func publishVisualVectorFeatures(s *store.Store, apiServer *api.Server, sched *s
 	}
 }
 
-// requireVisualConsent verifies durable hosted-processing consent AND that it
+// requireVisualConsent verifies durable consent and that it
 // was recorded against the docbank policy fingerprint of the manifest now in
 // force. A re-probed manifest changes the fingerprint and needs new consent.
 func requireVisualConsent(ctx context.Context, vf *visualFeatures) error {
@@ -268,7 +284,7 @@ func requireVisualConsent(ctx context.Context, vf *visualFeatures) error {
 		return errors.New("the configured visual generation is retired; restart the daemon to begin a new build")
 	}
 	if !generation.Consented {
-		return errors.New("visual generation requires explicit hosted-processing consent")
+		return errors.New("visual generation requires consent; run msgvault multimodal build --yes")
 	}
 	if generation.ConsentPolicyFingerprint != vf.PolicyFingerprint {
 		return errors.New("recorded consent covers a different capability manifest; run `msgvault multimodal build --yes` to consent to the manifest in force")
@@ -470,12 +486,11 @@ func cleanupObsoleteVisualVectors(ctx context.Context, vf *visualFeatures) error
 	}
 }
 
-func runBuiltinVisualJob(ctx context.Context, vf *visualFeatures, builtin *visual.BuiltinProvider) error {
-	if err := builtin.Connect(ctx); err != nil {
-		return err
-	}
-	return runVisualOperation(ctx, vf, newOperationPassScope("scheduled:visual", operations.TriggerScheduled), func(ctx context.Context) (visual.WorkerResult, error) {
-		if err := vf.Archive.ConsentVisualGeneration(ctx, vf.Generation.ID, vf.PolicyFingerprint); err != nil {
+const visualJobName = "multimodal-attachments"
+
+func runBuiltinVisualJob(ctx context.Context, vf *visualFeatures, builtin *visual.BuiltinProvider, scope operations.PassScope) error {
+	return runVisualOperation(ctx, vf, scope, func(ctx context.Context) (visual.WorkerResult, error) {
+		if err := builtin.Connect(ctx); err != nil {
 			return visual.WorkerResult{}, err
 		}
 		var total visual.WorkerResult
@@ -496,32 +511,33 @@ func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *conf
 	if cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	runScheduled := func(ctx context.Context) error {
+	runScheduled := func(ctx context.Context, scope operations.PassScope) error {
 		generation, err := vf.Archive.GetVisualGeneration(ctx, vf.Generation.ID)
 		if err != nil ||
 			(generation.State != store.VisualGenerationBuilding && generation.State != store.VisualGenerationActive) {
 			return err
-		}
-		if builtin, ok := vf.Provider.(*visual.BuiltinProvider); ok {
-			return runBuiltinVisualJob(ctx, vf, builtin)
 		}
 		// Consent (bound to the manifest in force) gates every scheduled
 		// pass; before it is recorded the schedule is a silent no-op.
 		if consentErr := requireVisualConsent(ctx, vf); consentErr != nil {
 			return nil //nolint:nilerr // missing consent is an expected idle state, not a job failure
 		}
-		return runVisualPass(ctx, vf,
-			newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
+		if builtin, ok := vf.Provider.(*visual.BuiltinProvider); ok {
+			return runBuiltinVisualJob(ctx, vf, builtin, scope)
+		}
+		return runVisualPass(ctx, vf, scope)
 	}
 	if cfg.Vector.Multimodal.Schedule.RunAfterSync {
-		sched.SetVisualPostSyncJob(runScheduled)
+		sched.SetVisualPostSyncJob(func(ctx context.Context) error {
+			return runScheduled(ctx, newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
+		})
 	}
 	schedule := cfg.Vector.Multimodal.Schedule.Cron
-	if schedule == "" {
-		return nil
-	}
-	return sched.AddJob(scheduler.Job{Name: "multimodal-attachments", Schedule: schedule, Preemptible: true, Run: func(ctx context.Context) error {
-		return runScheduled(ctx)
+	return sched.AddJob(scheduler.Job{Name: visualJobName, Schedule: schedule, Preemptible: true, Run: func(ctx context.Context) error {
+		if scope := vf.requested.Swap(nil); scope != nil {
+			return runScheduled(ctx, *scope)
+		}
+		return runScheduled(ctx, newOperationPassScope("scheduled:visual", operations.TriggerScheduled))
 	}})
 }
 
