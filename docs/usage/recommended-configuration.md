@@ -303,11 +303,10 @@ Configured vector lanes also stay pending if your binary lacks the backend that
 the archive database requires, and `setup status` includes the rebuild command.
 
 Consent-gated lanes stay pending until their required consents are active,
-including when the consent records cannot be read. Built-in photo search is the
-exception: `setup status` shows it as on if its record cannot be read. Consent
-for visual search must match the current configuration and, for Voyage, the
-capability manifest. If either changes, run `msgvault multimodal build` again,
-adding `--yes` for a hosted provider. Local Ollama setup clears
+including when the consent records cannot be read. Consent for visual
+search must match the current configuration and, for Voyage, the capability
+manifest. If either changes, run `msgvault multimodal build` again, adding
+`--yes` for a hosted provider. Local Ollama setup clears
 any old `api_key_env` setting because its selected loopback endpoint does not
 require authentication.
 

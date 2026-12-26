@@ -39,23 +39,19 @@ describe('overviewRows', () => {
     expect(row(rows, 'message_embedding').chip).toEqual({ text: chip, tone });
   });
 
-  it('offers the visual build the server advertises, with its consent line', () => {
-    const rows = overviewRows(lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })), undefined, visualStatus);
+  it.each([
+    { provider: 'hosted', local: false, consent: 'Sends attachments to your search provider. With Voyage, also sends part of the message text.' },
+    { provider: 'built-in', local: true, consent: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.' },
+  ])('offers the advertised $provider visual build with its consent line', ({ local, consent }) => {
+    const rows = overviewRows(lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })), undefined, { ...visualStatus, local });
 
-    expect(row(rows, 'visual_embedding').action).toMatchObject({ kind: 'start', id: 'visual_build', consent: expect.any(String) });
+    expect(row(rows, 'visual_embedding').action).toEqual({ kind: 'start', id: 'visual_build', label: 'Build visual index', consent });
   });
 
   it('holds the visual build until the status says where attachments are processed', () => {
     const rows = overviewRows(lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })), undefined, undefined);
 
     expect(row(rows, 'visual_embedding').action).toBeUndefined();
-  });
-
-  it('shows the download size when the built-in model indexes on this computer', () => {
-    const rows = overviewRows(lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })), undefined, { ...visualStatus, local: true });
-
-    expect(row(rows, 'visual_embedding').action).toEqual({ kind: 'start', id: 'visual_build', label: 'Build visual index',
-      consent: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.' });
   });
 
   it('keeps disabled contacts Off and offers only the advertised sync action', () => {

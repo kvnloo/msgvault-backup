@@ -1,4 +1,3 @@
-import { tick } from 'svelte';
 import { lane, lanes, visualStatus } from '../../../test/operations';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,17 +88,15 @@ describe('Past runs', () => {
     await vi.waitFor(() => expect(body).toEqual({ consent: confirmed }));
   });
 
-  it.each([
-    { status: 'loading', respond: () => new Promise<Response>(() => undefined) },
-    { status: 'unreadable', respond: () => Response.json({}, { status: 503 }) },
-  ])('holds the build button while the visual status is $status', async ({ respond }) => {
+  it('keeps the build button disabled during a refresh and after it fails', async () => {
+    let respond!: (response: Response) => void;
     let reads = 0;
     const client = createAPIClient(async input => {
       const path = new URL((input as Request).url).pathname;
       if (path === '/api/v1/operations/status') return Response.json({ lanes: lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })) });
       if (path === '/api/v1/operations/runs') return Response.json({ runs: [run], membership_revision: 1, unavailable_kinds: [] });
       if (path === `/api/v1/operations/runs/${run.id}`) return Response.json({ ...run, supported_actions: ['visual_build'] });
-      if (path === '/api/v1/multimodal/status') return ++reads === 1 ? Response.json(visualStatus) : respond();
+      if (path === '/api/v1/multimodal/status') return ++reads === 1 ? Response.json(visualStatus) : new Promise<Response>(resolve => { respond = resolve; });
       throw new Error(`Unexpected request: ${path}`);
     });
     const controller = new OperationsController(client); controllers.push(controller);
@@ -109,10 +106,13 @@ describe('Past runs', () => {
     await screen.findByRole('button', { name: 'Build visual index', description: /Sends attachments/ });
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await vi.waitFor(() => expect(reads).toBe(2));
-    await tick();
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Build visual index' });
     expect(button.disabled).toBe(true);
     expect(button.getAttribute('aria-describedby')).toBeNull();
+
+    respond(Response.json({}, { status: 503 }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Build visual index' }).disabled).toBe(true);
   });
 
   it('keeps the same title while a deep-linked run loads and identifies its kind', async () => {

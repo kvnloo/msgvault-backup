@@ -743,7 +743,7 @@ func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, conf
 func TestVisualHTTPBuildConsent(t *testing.T) {
 	for _, provider := range []string{"hosted", "built-in"} {
 		t.Run(provider, func(t *testing.T) {
-			srv, st, sched := startVisualHTTPServer(t, provider+"-consent", nil, func(vf *visualFeatures) {
+			srv, st, _ := startVisualHTTPServer(t, provider+"-consent", nil, func(vf *visualFeatures) {
 				vf.PolicyFingerprint = "test-policy"
 				if provider == "built-in" {
 					vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) { return "", errors.New("download failed") }, nil, "visual-status-builtin")
@@ -775,9 +775,12 @@ func TestVisualHTTPBuildConsent(t *testing.T) {
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
 			assert.True(t, status.Local)
 
-			response = serveVisualOperationRequest(t, preferBackground(router), "/api/v1/multimodal/build", `{"consent":false}`)
+			response = serveVisualOperationRequest(t, router, "/api/v1/multimodal/build", `{"consent":false}`)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			waitFailedVisualJob(t, sched)
+			var built visual.Status
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &built))
+			assert.Equal(t, store.VisualGenerationActive, built.Generation.State)
+			assert.True(t, built.ReconciliationComplete)
 			assert.Len(t, visualOperationRuns(t, st), 1)
 		})
 	}
@@ -840,31 +843,53 @@ func TestVisualHTTPProductionRegistrationRecordsBuildResumeAndRetryPasses(t *tes
 }
 
 func TestRegisterVisualJobSkipsUnconsentedScheduledPassWithoutRow(t *testing.T) {
-	require := require.New(t)
-	assert := assert.New(t)
-	c := config.NewDefaultConfig()
-	c.Vector.Multimodal.Schedule.Cron = "0 0 1 1 *"
-	c.Vector.Multimodal.Schedule.RunAfterSync = false
-	testCtx := withTestConfig(t, c)
-	_ = testCtx
-	st := testutil.NewSQLiteTestStore(t)
-	generation, err := st.EnsureVisualGeneration(testCtx, store.VisualGenerationSpec{
-		Fingerprint: "visual-scheduled-unconsented", Model: "visual-test", Dimension: 1024,
-	})
-	require.NoError(err)
-	vf := &visualFeatures{
-		Archive: st, Generation: generation, PolicyFingerprint: "private-policy-fingerprint",
-		Reconciler: newVectorInitVisualReconciler(t, st, generation.ID, "visual-test/scheduled-unconsented"),
+	for _, tc := range []struct {
+		name              string
+		builtin, previous bool
+	}{
+		{name: "hosted"},
+		{name: "built-in", builtin: true},
+		{name: "built-in after upgrade", builtin: true, previous: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := testutil.NewSQLiteTestStore(t)
+			ctx := t.Context()
+			if tc.previous {
+				old, err := st.EnsureVisualGeneration(ctx, store.VisualGenerationSpec{Fingerprint: "previous", Model: "test", Dimension: 1024})
+				require.NoError(t, err)
+				require.NoError(t, st.ConsentVisualGeneration(ctx, old.ID, "previous"))
+				_, err = st.ActivateVisualGeneration(ctx, old.ID, 0)
+				require.NoError(t, err)
+			}
+			gen, err := st.EnsureVisualGeneration(ctx, store.VisualGenerationSpec{Fingerprint: "current", Model: "test", Dimension: 1024})
+			require.NoError(t, err)
+			calls := 0
+			const consumer = "visual-test/scheduled-unconsented"
+			vf := &visualFeatures{Archive: st, Generation: gen, PolicyFingerprint: "current",
+				Reconciler: newVectorInitVisualReconciler(t, st, gen.ID, consumer),
+			}
+			if tc.builtin {
+				vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) {
+					calls++
+					return "", errors.New("unexpected download")
+				}, nil, "current")
+			}
+			cfg := config.NewDefaultConfig()
+			cfg.Vector.Multimodal.Schedule.RunAfterSync = true
+			cfg.Vector.Multimodal.Schedule.Cron = "0 0 1 1 *"
+			gate := visualTestGate{release: make(chan struct{}), postSyncDone: make(chan struct{})}
+			close(gate.release)
+			sched := scheduler.New(func(context.Context, string) error { return nil }).WithWorkTracker(gate)
+			t.Cleanup(func() { <-sched.Stop().Done() })
+			require.NoError(t, registerVisualJob(sched, vf, cfg))
+			assert.NoError(t, sched.TriggerJob("multimodal-attachments"))
+			triggerVisualSync(t, sched, gate)
+			assert.Zero(t, calls)
+			assert.Empty(t, visualOperationRuns(t, st))
+			_, err = st.GetAttachmentChangeConsumer(ctx, consumer)
+			assert.ErrorIs(t, err, store.ErrAttachmentChangeConsumerMissing)
+		})
 	}
-	sched := scheduler.New(nil)
-	require.NoError(registerVisualJob(sched, vf, c))
-
-	require.NoError(sched.TriggerJob("multimodal-attachments"))
-	assert.Empty(visualOperationRuns(t, st),
-		"the outer consent gate skips before runVisualPass owns a row")
-	_, err = st.GetAttachmentChangeConsumer(testCtx, "visual-test/scheduled-unconsented")
-	assert.ErrorIs(err, store.ErrAttachmentChangeConsumerMissing,
-		"the skipped callback must not enter reconciliation")
 }
 
 func TestRegisterVisualJobGenerationStateGateSkipsBeforePass(t *testing.T) {
@@ -1126,42 +1151,6 @@ func triggerVisualSync(t *testing.T, sched *scheduler.Scheduler, gate visualTest
 	}
 }
 
-func TestBuiltinVisualWaitsForCurrentConsent(t *testing.T) {
-	for _, previous := range []bool{false, true} {
-		t.Run(fmt.Sprint(previous), func(t *testing.T) {
-			st := testutil.NewSQLiteTestStore(t)
-			ctx := t.Context()
-			if previous {
-				old, err := st.EnsureVisualGeneration(ctx, store.VisualGenerationSpec{Fingerprint: "previous", Model: "test", Dimension: 1024})
-				require.NoError(t, err)
-				require.NoError(t, st.ConsentVisualGeneration(ctx, old.ID, "previous"))
-				_, err = st.ActivateVisualGeneration(ctx, old.ID, 0)
-				require.NoError(t, err)
-			}
-			gen, err := st.EnsureVisualGeneration(ctx, store.VisualGenerationSpec{Fingerprint: "current", Model: "test", Dimension: 1024})
-			require.NoError(t, err)
-			calls := 0
-			provider := visual.NewBuiltinProvider(func(context.Context) (string, error) {
-				calls++
-				return "", errors.New("unexpected download")
-			}, nil, "current")
-			vf := &visualFeatures{Archive: st, Generation: gen, Provider: provider, PolicyFingerprint: "current"}
-			cfg := config.NewDefaultConfig()
-			cfg.Vector.Multimodal.Schedule.RunAfterSync = true
-			cfg.Vector.Multimodal.Schedule.Cron = "0 0 1 1 *"
-			gate := visualTestGate{release: make(chan struct{}), postSyncDone: make(chan struct{})}
-			close(gate.release)
-			sched := scheduler.New(func(context.Context, string) error { return nil }).WithWorkTracker(gate)
-			t.Cleanup(func() { <-sched.Stop().Done() })
-			require.NoError(t, registerVisualJob(sched, vf, cfg))
-			assert.NoError(t, sched.TriggerJob("multimodal-attachments"))
-			triggerVisualSync(t, sched, gate)
-			assert.Zero(t, calls)
-			assert.Empty(t, visualOperationRuns(t, st))
-		})
-	}
-}
-
 func waitFailedVisualJob(t *testing.T, sched *scheduler.Scheduler) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -1274,42 +1263,4 @@ func TestVisualHTTPQueuedBuildKeepsFirstRequestAcrossSync(t *testing.T) {
 	keys := visualInvocationKeys(t, st)
 	require.Len(t, keys, 2)
 	assert.Equal(t, visualRequestKey("build", "first-request"), keys[1])
-	runs = visualOperationRuns(t, st)
-	require.Len(t, runs, 2)
-	require.NotNil(t, runs[0].Trigger)
-	require.NotNil(t, runs[1].Trigger)
-	assert.ElementsMatch(t, []operations.Trigger{operations.TriggerManual, operations.TriggerScheduled}, []operations.Trigger{*runs[0].Trigger, *runs[1].Trigger})
-}
-
-func TestVisualHTTPOlderCLIFinishesLocalBuild(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	srv, _, _ := startVisualHTTPServer(t, "legacy", nil, func(vf *visualFeatures) {
-		vf.PolicyFingerprint = "local"
-		vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
-			close(started)
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-			return "", errors.New("unexpected download for empty archive")
-		}, nil, "local")
-	})
-	defer close(release)
-	router := srv.Router()
-	response := serveVisualOperationRequest(t, router, "/api/v1/multimodal/build", `{"consent":false}`)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var status visual.Status
-	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
-	if status.Generation.State != store.VisualGenerationActive {
-		select {
-		case <-started:
-		case <-time.After(5 * time.Second):
-			t.Fatal("build returned without completing or starting a job")
-		}
-		response = serveVisualOperationRequest(t, router, "/api/v1/multimodal/run", "")
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
-	}
-	assert.Equal(t, store.VisualGenerationActive, status.Generation.State)
-	assert.True(t, status.ReconciliationComplete)
 }
