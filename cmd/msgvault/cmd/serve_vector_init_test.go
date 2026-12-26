@@ -700,9 +700,25 @@ func TestScheduledVisualPassRecordsPreflightFailure(t *testing.T) {
 	assert.Equal(operations.TriggerScheduled, *runs[0].Trigger)
 }
 
+func TestBuiltinVisualJobRejectsScopeDriftBeforeDownload(t *testing.T) {
+	wantErr := errors.New("account scope changed")
+	vf := &visualFeatures{Archive: testutil.NewSQLiteTestStore(t), ScopeCheck: func(context.Context) error { return wantErr }}
+	connected := false
+	builtin := visual.NewBuiltinProvider(func(context.Context) (string, error) {
+		connected = true
+		return "", errors.New("unexpected download")
+	}, nil, "local")
+	err := runBuiltinVisualJob(t.Context(), vf, builtin, newScheduledVisualScope())
+	assert.ErrorIs(t, err, wantErr)
+	assert.False(t, connected)
+	runs := visualOperationRuns(t, vf.Archive)
+	require.Len(t, runs, 1)
+	assert.Equal(t, operations.StateFailed, runs[0].State)
+}
+
 // startVisualHTTPServer registers a visual runtime on an API server the way
 // daemon startup does. configure sets what the runtime needs beyond its archive.
-func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, configure func(*visualFeatures)) (*api.Server, *store.Store, *scheduler.Scheduler) {
+func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, configure func(*visualFeatures)) (*api.Server, *store.Store, *scheduler.Scheduler, *bytes.Buffer) {
 	t.Helper()
 	require := require.New(t)
 	c := config.NewDefaultConfig()
@@ -733,17 +749,19 @@ func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, conf
 	if gate != nil {
 		sched.WithWorkTracker(gate)
 	}
+	var logs bytes.Buffer
+	invocationFromContext(testCtx).logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError}))
 	handle := startVectorInit(testCtx, st, "/tmp/msgvault.db", nil, srv, sched)
 	require.True(handle.WaitTimeout(5 * time.Second))
 	t.Cleanup(func() { handle.CloseFeatures(testDiscardLogger()) })
 	t.Cleanup(func() { <-sched.Stop().Done() })
-	return srv, st, sched
+	return srv, st, sched, &logs
 }
 
 func TestVisualHTTPBuildConsent(t *testing.T) {
 	for _, provider := range []string{"hosted", "built-in"} {
 		t.Run(provider, func(t *testing.T) {
-			srv, st, _ := startVisualHTTPServer(t, provider+"-consent", nil, func(vf *visualFeatures) {
+			srv, st, _, _ := startVisualHTTPServer(t, provider+"-consent", nil, func(vf *visualFeatures) {
 				vf.PolicyFingerprint = "test-policy"
 				if provider == "built-in" {
 					vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) { return "", errors.New("download failed") }, nil, "visual-status-builtin")
@@ -790,7 +808,7 @@ func TestVisualHTTPProductionRegistrationRecordsBuildResumeAndRetryPasses(t *tes
 	require := require.New(t)
 	assert := assert.New(t)
 	scopeChecks := 0
-	srv, st, _ := startVisualHTTPServer(t, "http-production-registration", nil, func(vf *visualFeatures) {
+	srv, st, _, _ := startVisualHTTPServer(t, "http-production-registration", nil, func(vf *visualFeatures) {
 		vf.PolicyFingerprint = "private-policy-fingerprint"
 		vf.ScopeCheck = func(context.Context) error {
 			scopeChecks++
@@ -1197,7 +1215,7 @@ func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 	for _, action := range []string{"build", "resume"} {
 		t.Run(action, func(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
-			srv, st, sched := startVisualHTTPServer(t, action, nil, func(vf *visualFeatures) {
+			srv, st, sched, logs := startVisualHTTPServer(t, action, nil, func(vf *visualFeatures) {
 				vf.PolicyFingerprint = "local"
 				vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
 					close(started)
@@ -1232,6 +1250,7 @@ func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 			assert.Equal(t, []string{visualRequestKey(action, "private-http-operation-request-owner")}, visualInvocationKeys(t, st))
 			close(release)
 			waitFailedVisualJob(t, sched)
+			assert.Contains(t, logs.String(), "download failed")
 			assert.Equal(t, operations.StateFailed, visualOperationRuns(t, st)[0].State)
 		})
 	}
@@ -1239,7 +1258,7 @@ func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 
 func TestVisualHTTPQueuedBuildKeepsFirstRequestAcrossSync(t *testing.T) {
 	gate := &visualTestGate{release: make(chan struct{}), postSyncDone: make(chan struct{})}
-	srv, st, sched := startVisualHTTPServer(t, "queued", gate, func(vf *visualFeatures) {
+	srv, st, sched, _ := startVisualHTTPServer(t, "queued", gate, func(vf *visualFeatures) {
 		vf.PolicyFingerprint = "local"
 		vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) { return "", errors.New("download failed") }, nil, "local")
 	})
