@@ -21,7 +21,6 @@ export const OPERATION_ACTION_LABELS: Readonly<Record<OperationAction, string>> 
 
 /** Shown beside every build button that uploads to a hosted provider. */
 export const BUILD_VISUAL_CONSENT = 'Sends attachments to your search provider. With Voyage, also sends part of the message text.';
-/** Shown beside every build button that downloads the built-in photo models. */
 export const BUILD_VISUAL_DOWNLOAD = 'Finds photos by description. Downloads up to 710\u00a0MB the first time.';
 
 export interface OperationSettingsTarget {
