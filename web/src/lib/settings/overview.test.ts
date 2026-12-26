@@ -51,10 +51,11 @@ describe('overviewRows', () => {
     expect(row(rows, 'visual_embedding').action).toBeUndefined();
   });
 
-  it('drops the consent line when the built-in model indexes on this computer', () => {
+  it('shows the download size when the built-in model indexes on this computer', () => {
     const rows = overviewRows(lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })), undefined, { ...visualStatus, local: true });
 
-    expect(row(rows, 'visual_embedding').action).toEqual({ kind: 'start', id: 'visual_build', label: 'Build visual index' });
+    expect(row(rows, 'visual_embedding').action).toEqual({ kind: 'start', id: 'visual_build', label: 'Build visual index',
+      consent: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.' });
   });
 
   it('keeps disabled contacts Off and offers only the advertised sync action', () => {

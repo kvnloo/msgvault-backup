@@ -1087,7 +1087,7 @@ it('warns before a hosted visual build and refreshes the Overview row afterward'
   await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
 });
 
-it('requests a built-in visual build without consent and warns if the provider became hosted', async () => {
+it('requests a built-in visual build without consent, shows the download size, and warns if the provider became hosted', async () => {
   let local = true;
   let body: unknown;
   const { client, operationsController, onStatusChange } = fixture(settingsDoc(), async request => {
@@ -1100,9 +1100,9 @@ it('requests a built-in visual build without consent and warns if the provider b
     }
   });
   render(SettingsWorkspace, { client, operationsController, onStatusChange });
-  const button = await screen.findByRole('button', { name: 'Build visual index, Visual search' });
+  const button = await screen.findByRole('button', { name: 'Build visual index, Visual search',
+    description: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.' });
   expect(screen.queryByText('Sends attachments to your search provider. With Voyage, also sends part of the message text.')).toBeNull();
-  expect(button.getAttribute('aria-describedby')).toBeNull();
   await fireEvent.click(button);
   await waitFor(() => expect(body).toEqual({ consent: false }));
   await screen.findByText('Your search provider changed. Start again to confirm the upload.');

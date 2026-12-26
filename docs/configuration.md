@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2026-12-25"
 title: Configuration
 description: Configuration file reference, environment variables, and file locations.
 ---
@@ -3185,13 +3185,13 @@ consent with `msgvault person provider consent --semantic-embeddings --yes`.
 
 #### `[vector.multimodal]`
 
-When search by meaning is enabled (`[vector] enabled = true`) and `[vector.multimodal]` does not set `enabled`, `provider`, `endpoint`, `model`, `api_key_env`, or `capabilities_file` (while keeping `include_images` on and leaving `include_video` and `include_animated_gifs` off), local photo search (`provider = "builtin"`) starts automatically on Apple Silicon Macs, Linux, and Windows. It downloads about 650 MB of models on first use and indexes JPEG, PNG, and WebP photos on this computer. Set `enabled = false` here to turn local photo search off, or set `provider = "voyage"` and configure its credentials and capability manifest to use Voyage instead.
+When search by meaning is enabled (`[vector] enabled = true`) and `[vector.multimodal]` does not set `enabled`, `provider`, `endpoint`, `model`, `api_key_env`, or `capabilities_file` (while keeping `include_images` on and leaving `include_video` and `include_animated_gifs` off), local photo search (`provider = "builtin"`) is on for Apple Silicon Macs, Linux, and Windows but waits for you to start it. Select **Build visual index** in the Web UI or run `msgvault multimodal build` to download its models, up to 710 MB the first time, and index JPEG, PNG, and WebP photos on this computer. Set `enabled = false` here to turn local photo search off, or set `provider = "voyage"` and configure its credentials and capability manifest to use Voyage instead.
 
 Configure the independently consented visual attachment lane. Voyage requires a probe manifest before uploads. Kit supports Vertex and services that implement its embedding API. Both accept JPEG, PNG, WebP, and MP4 video up to 120 seconds and 20 MiB per file. Vertex limits each image dimension to 16,384 pixels and does not extract audio. A Kit service determines its own image dimension limits.
 
 | Key | Default | Description |
 |---|---|---|
-| `enabled` | `true` when search by meaning enables the built-in provider; otherwise `false` | Turn on the visual lane. Set `false` to opt out of automatic local photo search. |
+| `enabled` | `true` when search by meaning enables the built-in provider; otherwise `false` | Turn on the visual lane. Set `false` to turn off local photo search. |
 | `provider` | `builtin` when search by meaning is enabled | `builtin`, `voyage`, `kit`, or `vertex`. |
 | `endpoint` | `https://api.voyageai.com/v1` | Voyage uses its pinned root. Kit and Vertex use the configured API root. Unused by `builtin`. |
 | `api_key_env` | `VOYAGE_API_KEY` | Environment variable holding the key. Kit and `builtin` leave it unset by default. |
@@ -3232,9 +3232,10 @@ as `[vector.embed.scope]`, and `[vector.multimodal.schedule]` accepts the same
 `cron` and `run_after_sync` keys as `[vector.embed.schedule]`. When
 `provider = "builtin"` is enabled and `[vector.multimodal.schedule]` is omitted,
 it inherits `[vector.embed.schedule]` (or defaults to `cron = "*/15 * * * *"`
-and `run_after_sync = true` if that is empty) and records consent automatically
-during its scheduled local build. For hosted providers, running
-`msgvault multimodal build --yes` records consent per generation.
+and `run_after_sync = true` if that is empty). Scheduled runs do nothing until
+you start the first build, which records consent for the current generation.
+Changing `[vector.multimodal.scope]` starts a new generation, so build again.
+Hosted providers also require `--yes` on `msgvault multimodal build`.
 
 ### `[activity]`
 

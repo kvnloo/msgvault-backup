@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2026-12-25"
 title: CLI Reference
 description: Complete command reference for all msgvault commands.
 ---
@@ -6376,7 +6376,9 @@ backend must support orphan pruning.
 Build, inspect, and search the optional visual attachment index. When search by
 meaning is enabled and [`[vector.multimodal]`](configuration.md#vectormultimodal)
 is otherwise unconfigured (and does not set `enabled = false`), built-in local
-photo search runs automatically on schedule without a separate consent command.
+photo search is on but waits for you to start it. Run `multimodal build` or
+select **Build visual index** in the Web UI to download the photo models, up to
+710 MB the first time. After that, it runs on schedule.
 Hosted providers (`voyage`, `kit`, `vertex`) require `[vector.multimodal]`
 configuration and explicit consent via `multimodal build --yes`; Voyage also
 requires a probed capability manifest. See
@@ -6385,8 +6387,8 @@ requires a probed capability manifest. See
 | Subcommand | Purpose |
 |---|---|
 | `probe --seeds <dir> --output <file> --yes` | Send synthetic fixtures to Voyage and write a capability manifest. `--output` (alias `--out`) requires a new file path. `--fixtures` keeps the generated fixtures instead of using a temporary directory. |
-| `build [--yes]` | Build the visual index. Hosted providers require `--yes`, which records consent for the configured generation. |
-| `resume` | Continue a consented build. |
+| `build [--yes]` | Build the visual index. Hosted providers require `--yes`, which records consent for the configured generation. With the built-in model, the command starts any needed download and returns while the download and indexing continue in the background. |
+| `resume` | Continue a build you already started or consented to. With the built-in model, it continues in the background. |
 | `status [--json]` | Report generation state and coverage. |
 | `retry --message <id> --hash <sha256>` | Retry one attachment occurrence. |
 | `retire <generation-id> --yes` | Retire one generation and delete its vectors. Original attachments remain archived. |

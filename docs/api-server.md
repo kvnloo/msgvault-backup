@@ -274,6 +274,7 @@ Schema 5.137.0 adds optional `reply_to_message_id` to [message details](#get-api
 Schema 5.136.0 accepts `{"consent":false}` on `POST /api/v1/multimodal/build` only when the daemon uses the built-in model.
 For a hosted provider, the daemon returns 400 `visual_consent_required` before starting a build.
 Send `{"consent":true}` only after the user confirms that attachments, and for Voyage part of the message text, may be sent to the provider.
+With the built-in model, the first build downloads up to 710 MB. The build and resume routes return the current status while the download and indexing continue in the background; follow progress with `GET /api/v1/multimodal/status`.
 
 Schema 5.131.0 adds `local` to visual attachment status, which is true when the built-in model indexes attachments on the daemon's computer.
 

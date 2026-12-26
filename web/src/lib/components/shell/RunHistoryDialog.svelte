@@ -35,6 +35,7 @@
   let visualStatus = $state<VisualStatus>();
   const buildDetail = $derived(current.detail?.supported_actions.includes('visual_build') ? current.detail : null);
   $effect(() => {
+    visualStatus = undefined;
     if (!buildDetail) return;
     const request = new AbortController();
     void getVisualAttachmentStatus({ ...client, signal: request.signal })

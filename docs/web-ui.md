@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-24"
+last_edited: "2026-12-25"
 title: Web UI
 description: Browse messages and files, maintain people, and monitor archive work from your browser.
 ---
@@ -803,7 +803,7 @@ Select a run to inspect its timestamps, counters, error, related status, and
 advertised actions, then select **All runs** to return to the list. Related
 status opens Sources, Contacts settings, or live visual index counts. **Start
 CardDAV sync**, **Build visual index**, and **Resume visual index** appear only
-when the daemon advertises them. With a hosted provider, Past runs warns that building the visual index sends it attachments and, for Voyage, part of the message text. Sources keeps **Sync now** and opens filtered
+when the daemon advertises them. Beside **Build visual index**, Overview and Past runs show the download size for built-in photo search, up to 710 MB the first time. With a hosted provider, they warn that the build sends it attachments and, for Voyage, part of the message text. In Past runs, the button stays disabled until the visual index status loads. Sources keeps **Sync now** and opens filtered
 history through **Sync history**, while Contacts settings opens filtered
 history through **View CardDAV operations**.
 

@@ -3,6 +3,7 @@
 
   import {
     BUILD_VISUAL_CONSENT,
+    BUILD_VISUAL_DOWNLOAD,
     OPERATION_ACTION_LABELS,
     OPERATION_KIND_LABELS,
     RELATED_STATUS_LABELS,
@@ -33,8 +34,9 @@
 
   const consentID = $props.id();
   const stateChip = $derived(operationStateChip(detail.state));
-  // An unread status may mean a hosted provider, so only a built-in status drops the warning.
-  const warned = $derived(detail.supported_actions.includes('visual_build') && !visualStatus?.local);
+  // What a build does depends on the provider, so there is no note, and no build, until the status is read.
+  const note = $derived(!detail.supported_actions.includes('visual_build') || !visualStatus
+    ? undefined : visualStatus.local ? BUILD_VISUAL_DOWNLOAD : BUILD_VISUAL_CONSENT);
 </script>
 
 <section class="detail" aria-label="Operation run detail">
@@ -84,12 +86,12 @@
           size="sm"
           tone="info"
           label={actionPending === action ? `${OPERATION_ACTION_LABELS[action]}…` : OPERATION_ACTION_LABELS[action]}
-          disabled={actionPending !== null}
-          ariaDescribedby={action === 'visual_build' && warned ? consentID : undefined}
-          onclick={() => onAction(action, action === 'visual_build' && warned)}
+          disabled={actionPending !== null || (action === 'visual_build' && !visualStatus)}
+          ariaDescribedby={action === 'visual_build' && note ? consentID : undefined}
+          onclick={() => onAction(action, action === 'visual_build' && note === BUILD_VISUAL_CONSENT)}
         />
       {/each}
-      {#if warned}<p id={consentID} class="muted consent">{BUILD_VISUAL_CONSENT}</p>{/if}
+      {#if note}<p id={consentID} class="muted consent">{note}</p>{/if}
     </div>
   {/if}
 </section>

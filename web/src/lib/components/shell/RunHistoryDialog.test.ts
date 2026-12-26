@@ -1,4 +1,3 @@
-import * as api from '../../api/generated/api/api';
 import { tick } from 'svelte';
 import { lane, lanes, visualStatus } from '../../../test/operations';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
@@ -56,7 +55,9 @@ describe('Past runs', () => {
     render(RunHistoryDialog, { client, controller,
       state: { ...defaultOperationsState(), operationRunID: visualRun.id },
       onNavigate: vi.fn(), onclose: vi.fn(), onConfigure: vi.fn(), onAnnounce });
-    await fireEvent.click(await screen.findByRole('button', { name: 'Build visual index' }));
+    const build = await screen.findByRole<HTMLButtonElement>('button', { name: 'Build visual index' });
+    await vi.waitFor(() => expect(build.disabled).toBe(false));
+    await fireEvent.click(build);
     expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Build visual index…' })).disabled).toBe(true);
     expect(screen.queryByRole('status')).toBeNull();
     resolveAction(Response.json({}));
@@ -65,11 +66,9 @@ describe('Past runs', () => {
   });
 
   it.each([
-    { provider: 'hosted', status: () => Response.json({ ...visualStatus, local: false }), warned: true },
-    { provider: 'built-in', status: () => Response.json({ ...visualStatus, local: true }), warned: false },
-    { provider: 'unreadable', status: () => Response.json({}, { status: 503 }), warned: true },
-  ])('confirms a $provider build only when it showed the upload warning', async ({ status, warned }) => {
-    const readStatus = vi.spyOn(api, 'getVisualAttachmentStatus');
+    { provider: 'hosted', status: () => Response.json({ ...visualStatus, local: false }), note: 'Sends attachments to your search provider. With Voyage, also sends part of the message text.', confirmed: true },
+    { provider: 'built-in', status: () => Response.json({ ...visualStatus, local: true }), note: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.', confirmed: false },
+  ])('describes a $provider build and sends the matching confirmation', async ({ status, note, confirmed }) => {
     let body: unknown;
     const client = createAPIClient(async input => {
       const request = input as Request;
@@ -85,16 +84,35 @@ describe('Past runs', () => {
     render(RunHistoryDialog, { client, controller,
       state: { ...defaultOperationsState(), operationRunID: run.id },
       onNavigate: vi.fn(), onclose: vi.fn(), onConfigure: vi.fn() });
-    const button = await screen.findByRole('button', { name: 'Build visual index' });
-    await vi.waitFor(() => expect(readStatus).toHaveBeenCalled());
-    await readStatus.mock.results[0].value;
-    readStatus.mockRestore();
-    await tick();
-    await vi.waitFor(() => expect(screen.queryByText('Sends attachments to your search provider. With Voyage, also sends part of the message text.') !== null).toBe(warned));
-    if (warned) expect(screen.getByRole('button', { name: 'Build visual index', description: 'Sends attachments to your search provider. With Voyage, also sends part of the message text.' })).toBe(button);
-    else expect(button.getAttribute('aria-describedby')).toBeNull();
+    const button = await screen.findByRole('button', { name: 'Build visual index', description: note });
     await fireEvent.click(button);
-    await vi.waitFor(() => expect(body).toEqual({ consent: warned }));
+    await vi.waitFor(() => expect(body).toEqual({ consent: confirmed }));
+  });
+
+  it.each([
+    { status: 'loading', respond: () => new Promise<Response>(() => undefined) },
+    { status: 'unreadable', respond: () => Response.json({}, { status: 503 }) },
+  ])('holds the build button while the visual status is $status', async ({ respond }) => {
+    let reads = 0;
+    const client = createAPIClient(async input => {
+      const path = new URL((input as Request).url).pathname;
+      if (path === '/api/v1/operations/status') return Response.json({ lanes: lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })) });
+      if (path === '/api/v1/operations/runs') return Response.json({ runs: [run], membership_revision: 1, unavailable_kinds: [] });
+      if (path === `/api/v1/operations/runs/${run.id}`) return Response.json({ ...run, supported_actions: ['visual_build'] });
+      if (path === '/api/v1/multimodal/status') return ++reads === 1 ? Response.json(visualStatus) : respond();
+      throw new Error(`Unexpected request: ${path}`);
+    });
+    const controller = new OperationsController(client); controllers.push(controller);
+    render(RunHistoryDialog, { client, controller,
+      state: { ...defaultOperationsState(), operationRunID: run.id },
+      onNavigate: vi.fn(), onclose: vi.fn(), onConfigure: vi.fn() });
+    await screen.findByRole('button', { name: 'Build visual index', description: /Sends attachments/ });
+    await fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await vi.waitFor(() => expect(reads).toBe(2));
+    await tick();
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Build visual index' });
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-describedby')).toBeNull();
   });
 
   it('keeps the same title while a deep-linked run loads and identifies its kind', async () => {

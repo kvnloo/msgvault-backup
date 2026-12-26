@@ -28,6 +28,7 @@
   import type { SavedAppearance } from '../../theme/preferences.svelte';
   import { PeopleInferenceController } from '../../settings/people-inference-controller.svelte';
   import { runOperationAction } from '../../operations/actions';
+  import { BUILD_VISUAL_CONSENT } from '../../operations/labels';
   import type { OperationsController } from '../../operations/controller.svelte';
   import { pendingSecret } from '../../settings/secrets';
   import { restartAndReconnect } from '../../settings/restart';
@@ -369,7 +370,7 @@
   function startFeature(action: Extract<OverviewAction, { kind: 'start' }>): void {
     void build(action.id, async () => {
       if (action.id === 'messages') return createExploreAPI(client).runCoverageAction('build_index', coverage?.status ?? 'unavailable');
-      const result = await runOperationAction(action.id, client, Boolean(action.consent));
+      const result = await runOperationAction(action.id, client, action.consent === BUILD_VISUAL_CONSENT);
       if (result.outcome !== 'succeeded') throw new Error(result.message);
     });
   }

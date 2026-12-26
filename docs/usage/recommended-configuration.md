@@ -1,5 +1,5 @@
 ---
-last_edited: "2026-12-22"
+last_edited: "2026-12-25"
 title: Recommended Configuration
 description: Set up optional search and people features from your available provider keys, then check what still needs attention.
 ---
@@ -50,8 +50,8 @@ choose people to track, or enroll anyone in conversation briefs.
 | Key present                             | Lanes                                                                           | Model                                                                               | Notes                                                                                                                                                                                  |
 | --------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `VOYAGE_API_KEY`                        | text search, semantic people search, visual attachments (after the probe)       | `voyage-context-4` (1024), `voyage-multimodal-3.5` (1024)                           | Beeper chats use conversation windows; meetings use speaker turns. Other messages share the generation as individual documents.                                                        |
-| `OPENAI_API_KEY`                        | text search only when no Voyage key (plus built-in local photo search when `[vector.multimodal]` is otherwise unconfigured) | `text-embedding-3-small` (1536); built-in local visual model | The OpenAI text path gives per-message vectors. Built-in local photo search starts automatically when [`[vector.multimodal]`](../configuration.md#vectormultimodal) is otherwise unconfigured (and does not set `enabled = false`). |
-| no key for the feature being configured | text: Ollama with `granite-embedding:30m`, then the shared local server; photos: built-in local photo search once text search is on; sweep: loopback Ollama at `[chat].server` | `granite-embedding:30m` (384); built-in local visual model; `[chat].model` for the sweep with `--allow-sensitive` | Text uses Ollama only without Voyage or OpenAI keys. Local photo search starts automatically when search by meaning is enabled and [`[vector.multimodal]`](../configuration.md#vectormultimodal) is otherwise unconfigured without `enabled = false` (downloads about 650 MB on first use). Inference uses Ollama without an OpenAI key, even when Voyage or Mistral is configured. The Ollama model must already be installed. Setup asks before downloading missing files for the shared local server. |
+| `OPENAI_API_KEY`                        | text search only when no Voyage key (plus built-in local photo search when `[vector.multimodal]` is otherwise unconfigured) | `text-embedding-3-small` (1536); built-in local visual model | The OpenAI text path gives per-message vectors. Built-in local photo search [waits for you to start it](#vectormultimodal) before it downloads its models. |
+| no key for the feature being configured | text: Ollama with `granite-embedding:30m`, then the shared local server; photos: built-in local photo search once text search is on; sweep: loopback Ollama at `[chat].server` | `granite-embedding:30m` (384); built-in local visual model; `[chat].model` for the sweep with `--allow-sensitive` | Text uses Ollama only without Voyage or OpenAI keys. Local photo search [waits for you to start it](#vectormultimodal) before it downloads its models. Inference uses Ollama without an OpenAI key, even when Voyage or Mistral is configured. The Ollama model must already be installed. Setup asks before downloading missing files for the shared local server. |
 
 These defaults apply during setup, not as runtime failover. Adding a Voyage key
 does not replace an existing OpenAI text index, and an unavailable inference
@@ -169,9 +169,10 @@ for the build and search workflow.
 
 When search by meaning is enabled and
 [`[vector.multimodal]`](../configuration.md#vectormultimodal) is otherwise
-unconfigured (without `enabled = false`), built-in local photo search runs
-automatically on Apple Silicon Macs, Linux, and Windows (downloading about
-650 MB on first use). To use Voyage instead, first set
+unconfigured (without `enabled = false`), built-in local photo search is on for
+Apple Silicon Macs, Linux, and Windows but waits for you to start it. Run
+`msgvault multimodal build` or select **Build visual index** in the Web UI
+to download its models, up to 710 MB the first time. To use Voyage instead, first set
 `vector.multimodal.provider = "voyage"` in your configuration. Voyage needs a
 capability manifest from an authenticated probe using private synthetic
 fixtures. To run the probe, supply four seed files: a WebP and an MP4, each
@@ -302,9 +303,11 @@ Configured vector lanes also stay pending if your binary lacks the backend that
 the archive database requires, and `setup status` includes the rebuild command.
 
 Consent-gated lanes stay pending until their required consents are active,
-including when the consent records cannot be read. Visual consent must match
-both the current configuration and the capability-manifest policy; if either
-changes, run `msgvault multimodal build --yes` again. Local Ollama setup clears
+including when the consent records cannot be read. Built-in photo search is the
+exception: `setup status` shows it as on if its record cannot be read. Consent
+for visual search must match the current configuration and, for Voyage, the
+capability manifest. If either changes, run `msgvault multimodal build` again,
+adding `--yes` for a hosted provider. Local Ollama setup clears
 any old `api_key_env` setting because its selected loopback endpoint does not
 require authentication.
 
