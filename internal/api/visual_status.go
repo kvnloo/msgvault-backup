@@ -182,9 +182,9 @@ func (s *Server) runVisualOperation(
 	target *visualRetryRequest,
 	errorCode string,
 ) {
-	async := background != nil && r.Header.Get("Prefer") == "respond-async"
-	if async {
+	if background != nil && r.Header.Get("Prefer") == "respond-async" {
 		run = background
+		w.Header().Set("Preference-Applied", "respond-async")
 	}
 	if run == nil || statusFn == nil {
 		writeError(w, http.StatusServiceUnavailable, "visual_search_not_ready", "Visual attachment search is not initialized")
@@ -216,9 +216,6 @@ func (s *Server) runVisualOperation(
 	if err := run(r.Context(), scope); err != nil {
 		writeError(w, http.StatusBadGateway, errorCode, err.Error())
 		return
-	}
-	if async {
-		w.Header().Set("Preference-Applied", "respond-async")
 	}
 	// Operation responses feed polling loops after every pass, so they skip
 	// the full coverage scan and report only progress counters.

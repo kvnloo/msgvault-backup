@@ -42,6 +42,7 @@ var (
 const (
 	multimodalStatusSubcommand = "status"
 	multimodalBuildSubcommand  = "build"
+	visualJobName              = "multimodal-attachments"
 )
 
 var multimodalCmd = &cobra.Command{Use: "multimodal", Short: "Manage and search visual attachment embeddings"}

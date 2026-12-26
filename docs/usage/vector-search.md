@@ -1011,7 +1011,7 @@ For built-in local photo search, select **Build visual index** in the Web UI und
 msgvault multimodal build
 ```
 
-Either one downloads the photo models, up to 710 MB the first time. The command returns while the download and indexing continue in the background. Run `msgvault multimodal status` to follow indexing. If the download fails, scheduled runs try again, or you can run `msgvault multimodal resume`. After the first build, new photos are indexed on schedule. If you change which accounts or message types photo search covers, build again.
+Either one downloads the photo models, up to 710 MB the first time. The command returns while the download and indexing continue in the background. Run `msgvault multimodal status` to follow indexing. If the download fails, run `msgvault logs --level error` to see why. Scheduled runs try again, or you can run `msgvault multimodal resume`. After the first build, new photos are indexed on schedule. If you change which accounts or message types photo search covers, build again.
 
 For Kit or Vertex, configure the provider, endpoint, and model using the [configuration reference](/docs/configuration/#vectormultimodal). Vertex uses Google Application Default Credentials. Kit services can use an API key or accept anonymous requests. Then run:
 

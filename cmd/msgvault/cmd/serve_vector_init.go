@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -264,6 +265,7 @@ func publishVisualVectorFeatures(s *store.Store, apiServer *api.Server, sched *s
 		}
 		return vf.Visual.Backend.DeleteTokens(retireCtx, visualTokens)
 	})
+	vf.Visual.Log = logger
 	if err := registerVisualJob(sched, vf.Visual, cfg); err != nil {
 		logger.Error("register multimodal job failed", "error", err)
 	}
@@ -486,10 +488,13 @@ func cleanupObsoleteVisualVectors(ctx context.Context, vf *visualFeatures) error
 	}
 }
 
-const visualJobName = "multimodal-attachments"
-
 func runBuiltinVisualJob(ctx context.Context, vf *visualFeatures, builtin *visual.BuiltinProvider, scope operations.PassScope) error {
 	return runVisualOperation(ctx, vf, scope, func(ctx context.Context) (visual.WorkerResult, error) {
+		if vf.ScopeCheck != nil {
+			if err := vf.ScopeCheck(ctx); err != nil {
+				return visual.WorkerResult{}, err
+			}
+		}
 		if err := builtin.Connect(ctx); err != nil {
 			return visual.WorkerResult{}, err
 		}
@@ -513,14 +518,11 @@ func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *conf
 	}
 	runScheduled := func(ctx context.Context, scope operations.PassScope) error {
 		generation, err := vf.Archive.GetVisualGeneration(ctx, vf.Generation.ID)
-		if err != nil ||
-			(generation.State != store.VisualGenerationBuilding && generation.State != store.VisualGenerationActive) {
-			return err
-		}
 		// Consent (bound to the manifest in force) gates every scheduled
 		// pass; before it is recorded the schedule is a silent no-op.
-		if consentErr := requireVisualConsent(ctx, vf); consentErr != nil {
-			return nil //nolint:nilerr // missing consent is an expected idle state, not a job failure
+		if err != nil || !generation.Consented || generation.ConsentPolicyFingerprint != vf.PolicyFingerprint ||
+			(generation.State != store.VisualGenerationBuilding && generation.State != store.VisualGenerationActive) {
+			return err
 		}
 		if builtin, ok := vf.Provider.(*visual.BuiltinProvider); ok {
 			return runBuiltinVisualJob(ctx, vf, builtin, scope)
@@ -528,16 +530,17 @@ func registerVisualJob(sched *scheduler.Scheduler, vf *visualFeatures, cfg *conf
 		return runVisualPass(ctx, vf, scope)
 	}
 	if cfg.Vector.Multimodal.Schedule.RunAfterSync {
-		sched.SetVisualPostSyncJob(func(ctx context.Context) error {
-			return runScheduled(ctx, newScheduledVisualScope())
-		})
+		sched.SetVisualPostSyncJob(func(ctx context.Context) error { return runScheduled(ctx, newScheduledVisualScope()) })
 	}
 	schedule := cfg.Vector.Multimodal.Schedule.Cron
 	return sched.AddJob(scheduler.Job{Name: visualJobName, Schedule: schedule, Preemptible: true, Run: func(ctx context.Context) error {
-		if scope := vf.requested.Swap(nil); scope != nil {
-			return runScheduled(ctx, *scope)
+		scope := newScheduledVisualScope()
+		err := runScheduled(ctx, *cmp.Or(vf.requested.Swap(nil), &scope))
+		// The scheduler logs failures of a cancelled run itself.
+		if err != nil && ctx.Err() == nil {
+			repairLogger(vf.Log).Error("photo indexing failed", "error", err)
 		}
-		return runScheduled(ctx, newScheduledVisualScope())
+		return err
 	}})
 }
 

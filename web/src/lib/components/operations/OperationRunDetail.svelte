@@ -35,8 +35,7 @@
   const consentID = $props.id();
   const stateChip = $derived(operationStateChip(detail.state));
   // What a build does depends on the provider, so there is no note, and no build, until the status is read.
-  const note = $derived(!detail.supported_actions.includes('visual_build') || !visualStatus
-    ? undefined : visualStatus.local ? BUILD_VISUAL_DOWNLOAD : BUILD_VISUAL_CONSENT);
+  const note = $derived(visualStatus && (visualStatus.local ? BUILD_VISUAL_DOWNLOAD : BUILD_VISUAL_CONSENT));
 </script>
 
 <section class="detail" aria-label="Operation run detail">

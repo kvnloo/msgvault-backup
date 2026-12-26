@@ -7,12 +7,6 @@ import type { SyncResult } from '../api/generated/models';
 import type { GeneratedRequestOptions } from '../api/runtime';
 import type { OperationAction, OperationActionOutcome } from './models';
 
-function background(client: GeneratedRequestOptions) {
-  const headers = new Headers(client.headers);
-  headers.set('Prefer', 'respond-async');
-  return { ...client, headers };
-}
-
 /** Shared requests and results for the actions advertised by operation lanes. */
 export async function runOperationAction(
   action: OperationAction,
@@ -23,11 +17,12 @@ export async function runOperationAction(
   outcome: Exclude<OperationActionOutcome, 'discarded'>;
   message?: string;
 }> {
+  const background = { ...client, headers: { Prefer: 'respond-async' } };
   const result = action === 'carddav_sync'
     ? await syncCardDAV({ full: false }, client)
     : action === 'visual_build'
-      ? await startVisualAttachmentBuild({ consent: confirmed }, background(client))
-      : await resumeVisualAttachmentBuild(background(client));
+      ? await startVisualAttachmentBuild({ consent: confirmed }, background)
+      : await resumeVisualAttachmentBuild(background);
   if (result.response.status === 409) {
     return { outcome: 'conflict', message: 'The operation could not start because current server state changed.' };
   }

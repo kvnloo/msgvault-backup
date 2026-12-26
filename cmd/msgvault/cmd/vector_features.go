@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"log/slog"
 	"sync/atomic"
 
 	"go.kenn.io/msgvault/internal/operations"
@@ -17,6 +18,7 @@ import (
 type visualFeatures struct {
 	// The first manual request owns the queued job's history entry.
 	requested  atomic.Pointer[operations.PassScope]
+	Log        *slog.Logger
 	Archive    *store.Store
 	Backend    visual.Backend
 	Provider   visual.Provider

@@ -709,7 +709,7 @@ func TestBuiltinVisualJobRejectsScopeDriftBeforeDownload(t *testing.T) {
 		return "", errors.New("unexpected download")
 	}, nil, "local")
 	err := runBuiltinVisualJob(t.Context(), vf, builtin, newScheduledVisualScope())
-	assert.ErrorIs(t, err, wantErr)
+	require.ErrorIs(t, err, wantErr)
 	assert.False(t, connected)
 	runs := visualOperationRuns(t, vf.Archive)
 	require.Len(t, runs, 1)
@@ -1283,4 +1283,63 @@ func TestVisualHTTPQueuedBuildKeepsFirstRequestAcrossSync(t *testing.T) {
 	keys := visualInvocationKeys(t, st)
 	require.Len(t, keys, 2)
 	assert.Equal(t, visualRequestKey("build", "first-request"), keys[1])
+}
+
+func TestVisualHTTPQueuedBuildRechecksAccountsBeforeDownload(t *testing.T) {
+	gate := &visualTestGate{release: make(chan struct{})}
+	var scopeErr error
+	connected := false
+	srv, st, sched, logs := startVisualHTTPServer(t, "queued-scope", gate, func(vf *visualFeatures) {
+		vf.PolicyFingerprint = "local"
+		vf.ScopeCheck = func(context.Context) error { return scopeErr }
+		vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) {
+			connected = true
+			return "", errors.New("unexpected download")
+		}, nil, "local")
+	})
+	response := serveVisualOperationRequest(t, preferBackground(srv.Router()), "/api/v1/multimodal/build", `{"consent":false}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	scopeErr = errors.New("configured account removed")
+	close(gate.release)
+	waitFailedVisualJob(t, sched)
+
+	assert.False(t, connected)
+	assert.Contains(t, logs.String(), scopeErr.Error())
+	runs := visualOperationRuns(t, st)
+	require.Len(t, runs, 1)
+	assert.Equal(t, operations.StateFailed, runs[0].State)
+	require.NotNil(t, runs[0].Trigger)
+	assert.Equal(t, operations.TriggerManual, *runs[0].Trigger)
+}
+
+func TestVisualJobYieldDoesNotLogFailure(t *testing.T) {
+	var cancel context.CancelCauseFunc
+	_, st, sched, logs := startVisualHTTPServer(t, "yield", nil, func(vf *visualFeatures) {
+		vf.PolicyFingerprint = "local"
+		vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
+			cancel(scheduler.ErrYieldedToWaiter)
+			return "", ctx.Err()
+		}, nil, "local")
+	})
+	gen, err := st.BuildingVisualGeneration(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
+	sched.WithRunWrapper(func(run func(context.Context) error) func(context.Context) error {
+		return func(ctx context.Context) error {
+			ctx, cancel = context.WithCancelCause(ctx)
+			defer cancel(nil)
+			return run(ctx)
+		}
+	})
+	require.ErrorIs(t, sched.TriggerJob(visualJobName), context.Canceled)
+	assert.NotContains(t, logs.String(), "photo indexing failed")
+}
+
+func TestScheduledVisualJobReturnsGenerationReadError(t *testing.T) {
+	st := testutil.NewSQLiteTestStore(t)
+	vf := &visualFeatures{Archive: st, Generation: store.VisualGeneration{ID: 1}}
+	sched := scheduler.New(nil)
+	require.NoError(t, registerVisualJob(sched, vf, config.NewDefaultConfig()))
+	require.NoError(t, st.Close())
+	require.ErrorContains(t, sched.TriggerJob(visualJobName), "database is closed")
 }
