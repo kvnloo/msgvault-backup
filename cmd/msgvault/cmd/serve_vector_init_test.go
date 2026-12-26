@@ -1185,6 +1185,24 @@ func preferBackground(router http.Handler) http.Handler {
 	})
 }
 
+func checkBuiltinResumeConsent(t *testing.T, router http.Handler, st *store.Store) {
+	t.Helper()
+	gen, err := st.BuildingVisualGeneration(t.Context())
+	require.NoError(t, err)
+	check := func(reason string) {
+		response := serveVisualOperationRequest(t, router, "/api/v1/multimodal/run", "")
+		require.Equal(t, http.StatusBadGateway, response.Code)
+		assert.Contains(t, response.Body.String(), reason)
+		assert.Contains(t, response.Body.String(), "msgvault multimodal build")
+		assert.NotContains(t, response.Body.String(), "--yes")
+		assert.Empty(t, visualOperationRuns(t, st))
+	}
+	check("requires consent")
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "previous"))
+	check("different capability manifest")
+	require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
+}
+
 func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 	for _, action := range []string{"build", "resume"} {
 		t.Run(action, func(t *testing.T) {
@@ -1206,13 +1224,7 @@ func TestVisualHTTPBuiltinBackgroundDownload(t *testing.T) {
 			path, body := "/api/v1/multimodal/build", `{"consent":false}`
 			if action == "resume" {
 				path, body = "/api/v1/multimodal/run", ""
-				response := serveVisualOperationRequest(t, router, path, body)
-				require.Equal(t, http.StatusBadGateway, response.Code)
-				assert.Contains(t, response.Body.String(), "requires consent")
-				assert.Empty(t, visualOperationRuns(t, st))
-				gen, err := st.BuildingVisualGeneration(t.Context())
-				require.NoError(t, err)
-				require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
+				checkBuiltinResumeConsent(t, router, st)
 			}
 			response := serveVisualOperationRequest(t, router, path, body)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())

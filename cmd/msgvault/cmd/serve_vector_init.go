@@ -284,10 +284,10 @@ func requireVisualConsent(ctx context.Context, vf *visualFeatures) error {
 		return errors.New("the configured visual generation is retired; restart the daemon to begin a new build")
 	}
 	if !generation.Consented {
-		return errors.New("visual generation requires consent; run msgvault multimodal build --yes")
+		return errors.New("visual generation requires consent; run msgvault multimodal build")
 	}
 	if generation.ConsentPolicyFingerprint != vf.PolicyFingerprint {
-		return errors.New("recorded consent covers a different capability manifest; run `msgvault multimodal build --yes` to consent to the manifest in force")
+		return errors.New("recorded consent covers a different capability manifest; run `msgvault multimodal build`")
 	}
 	return nil
 }

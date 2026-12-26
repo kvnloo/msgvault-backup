@@ -464,16 +464,23 @@ func TestVisualCredentialMismatch(t *testing.T) {
 	}
 }
 
-func TestKitVisualSetupReportsCredentials(t *testing.T) {
+func TestBuiltinVisualSetupReportsConsent(t *testing.T) {
 	cfg := config.NewDefaultConfig()
 	cfg.Vector.Multimodal.Enabled = true
 	cfg.Vector.Multimodal.Provider = "builtin"
-	assert.Equal(t, laneStateOn, visualSearchLane(cfg, setupEnvironment{}).State)
+	unknown := visualSearchLane(cfg, setupEnvironment{})
+	assert.Equal(t, consentUnknown, unknown.Consent)
+	assert.Equal(t, laneStatePending, unknown.State)
 	lane := visualSearchLane(cfg, setupEnvironment{consent: &setupConsentState{}})
 	assert.Equal(t, laneStatePending, lane.State)
 	assert.Contains(t, lane.Reason, "710 MB")
-	assert.Equal(t, []string{setupServerVisualBuild}, lane.Next)
+	assert.Equal(t, []string{"msgvault multimodal build"}, lane.Next)
 	assert.Equal(t, laneStateOn, visualSearchLane(cfg, setupEnvironment{consent: &setupConsentState{Visual: true}}).State)
+}
+
+func TestKitVisualSetupReportsCredentials(t *testing.T) {
+	cfg := config.NewDefaultConfig()
+	cfg.Vector.Multimodal.Enabled = true
 	cfg.Vector.Multimodal.Provider = "kit"
 	cfg.Vector.Multimodal.Endpoint = "https://embed.example.com/v1"
 	cfg.Vector.Multimodal.Model = "model"
