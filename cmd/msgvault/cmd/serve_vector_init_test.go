@@ -1343,6 +1343,19 @@ func TestVisualJobKeepsDownloadAliveForWaiter(t *testing.T) {
 	require.ErrorContains(t, sched.TriggerJob(visualJobName), "download finished")
 }
 
+func TestScheduledVisualJobUsesInstalledModels(t *testing.T) {
+	_, st, sched, _ := startVisualHTTPServer(t, "cached", nil, func(vf *visualFeatures) {
+		vf.PolicyFingerprint = "local"
+		vf.Provider = visual.NewBuiltinProvider(func(context.Context) (string, error) {
+			return "http://localhost:1234/v1", nil
+		}, nil, "local")
+	})
+	require.NoError(t, sched.TriggerJob(visualJobName))
+	gen, err := st.ActiveVisualGeneration(t.Context())
+	require.NoError(t, err)
+	assert.True(t, gen.Consented)
+}
+
 func TestVisualJobYieldDoesNotLogFailure(t *testing.T) {
 	var cancel context.CancelCauseFunc
 	_, st, sched, logs := startVisualHTTPServer(t, "yield", nil, func(vf *visualFeatures) {
