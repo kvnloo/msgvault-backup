@@ -752,6 +752,7 @@ func startVisualHTTPServer(t *testing.T, name string, gate *visualTestGate, conf
 	}
 	var logs bytes.Buffer
 	invocationFromContext(testCtx).logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError}))
+	t.Cleanup(func() { require.NoError(srv.Shutdown(context.WithoutCancel(t.Context())), "shutdown") })
 	handle := startVectorInit(testCtx, st, "/tmp/msgvault.db", nil, srv, sched)
 	require.True(handle.WaitTimeout(5 * time.Second))
 	t.Cleanup(func() { handle.CloseFeatures(testDiscardLogger()) })
@@ -1320,29 +1321,30 @@ type visualWaiter struct{ visualTestGate }
 func (visualWaiter) ShouldYield() bool { return true }
 
 func TestVisualJobKeepsDownloadAliveForWaiter(t *testing.T) {
-	_, st, sched, _ := startVisualHTTPServer(t, "waiter", nil, func(vf *visualFeatures) {
-		vf.PolicyFingerprint = "local"
-		vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
-			select {
-			case <-jobctx.PreemptionSignal(ctx):
-			case <-time.After(time.Second):
-				return "", errors.New("no preemption request")
-			}
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(10 * time.Millisecond):
+	synctest.Test(t, func(t *testing.T) {
+		_, st, sched, _ := startVisualHTTPServer(t, "waiter", nil, func(vf *visualFeatures) {
+			vf.PolicyFingerprint = "local"
+			vf.Provider = visual.NewBuiltinProvider(func(ctx context.Context) (string, error) {
+				select {
+				case <-jobctx.PreemptionSignal(ctx):
+				case <-ctx.Done():
+					return "", ctx.Err()
+				}
+				synctest.Wait()
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
 				return "", errors.New("download finished")
-			}
-		}, nil, "local")
+			}, nil, "local")
+		})
+		gen, err := st.BuildingVisualGeneration(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
+		release := make(chan struct{})
+		close(release)
+		sched.WithWorkTracker(visualWaiter{visualTestGate{release: release}}).WithYieldPollInterval(time.Millisecond)
+		require.ErrorContains(t, sched.TriggerJob(visualJobName), "download finished")
 	})
-	gen, err := st.BuildingVisualGeneration(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, st.ConsentVisualGeneration(t.Context(), gen.ID, "local"))
-	release := make(chan struct{})
-	close(release)
-	sched.WithWorkTracker(visualWaiter{visualTestGate{release: release}}).WithYieldPollInterval(time.Millisecond)
-	require.ErrorContains(t, sched.TriggerJob(visualJobName), "download finished")
 }
 
 func TestScheduledVisualJobUsesInstalledModels(t *testing.T) {
