@@ -66,7 +66,7 @@ describe('Past runs', () => {
 
   it.each([
     { provider: 'hosted', status: () => Response.json({ ...visualStatus, local: false }), note: 'Sends attachments to your search provider. With Voyage, also sends part of the message text.', confirmed: true },
-    { provider: 'built-in', status: () => Response.json({ ...visualStatus, local: true }), note: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.', confirmed: false },
+    { provider: 'built-in', status: () => Response.json({ ...visualStatus, local: true }), note: 'Downloads up to 710\u00a0MB the first time.', confirmed: false },
   ])('describes a $provider build and sends the matching confirmation', async ({ status, note, confirmed }) => {
     let body: unknown;
     const client = createAPIClient(async input => {

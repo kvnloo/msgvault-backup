@@ -41,7 +41,7 @@ describe('overviewRows', () => {
 
   it.each([
     { provider: 'hosted', local: false, consent: 'Sends attachments to your search provider. With Voyage, also sends part of the message text.' },
-    { provider: 'built-in', local: true, consent: 'Finds photos by description. Downloads up to 710\u00a0MB the first time.' },
+    { provider: 'built-in', local: true, consent: 'Downloads up to 710\u00a0MB the first time.' },
   ])('offers the advertised $provider visual build with its consent line', ({ local, consent }) => {
     const rows = overviewRows(lanes(lane('visual_embedding', { supported_actions: ['visual_build'] })), undefined, { ...visualStatus, local });
 
